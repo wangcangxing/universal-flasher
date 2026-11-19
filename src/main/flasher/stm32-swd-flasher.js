@@ -1,0 +1,112 @@
+import { spawn } from 'node:child_process';
+import { BaseFlasher } from './base-flasher.js';
+
+export class Stm32SwdFlasher extends BaseFlasher {
+  constructor() {
+    super();
+  }
+
+  async flash({ target = 'stm32f103c8', probeId = '', filePath }) {
+    this.validateFile(filePath);
+
+    this.isCancelled = false;
+    this.status('正在连接 SWD 探针 (pyOCD)...');
+    this.progress(0, '连接探针中');
+    this.log(`目标架构: ARM Cortex-M | 芯片: ${target}`);
+    this.log(`SWD 探针: ${probeId || '自动检测默认探针'}`);
+    this.log(`固件文件: ${filePath}`);
+
+    const args = [
+      '-m', 'pyocd',
+      'flash',
+      '-t', target,
+    ];
+
+    if (probeId) {
+      args.push('-u', probeId);
+    }
+    args.push(filePath);
+
+    return new Promise((resolve, reject) => {
+      this.childProcess = spawn(this.pythonPath, args, {
+        windowsHide: true,
+      });
+
+      this.log('【提示】正在通过 SWD 协议建立连接，请确保仿真器与目标板接线牢固（SWDIO, SWCLK, GND, 3.3V）...', 'info');
+
+      const handleData = (chunk) => {
+        const text = chunk.toString();
+        const lines = text.split(/\r?\n/);
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+
+          // 识别探针连接
+          if (trimmed.includes('Connected to') || trimmed.includes('Target:')) {
+            this.status('探针连接成功，正在识别目标核心...');
+            this.progress(15, '识别核心');
+            this.log(`✓ ${trimmed}`, 'success');
+          }
+
+          // 擦除
+          if (trimmed.includes('Erasing') || trimmed.includes('erased')) {
+            this.status('正在擦除 Flash 扇区...');
+            this.progress(35, '擦除扇区');
+            this.log('正在执行扇区擦除...');
+          }
+
+          // 进度条百分比抓取 (如: [============        ]  60% 或 60%)
+          const percentMatch = trimmed.match(/(\d+)%/);
+          if (percentMatch) {
+            const rawPercent = parseInt(percentMatch[1], 10);
+            // 映射到 35% - 90%
+            const mapped = 35 + Math.round(rawPercent * 0.55);
+            this.progress(mapped, `正在烧录: ${rawPercent}%`);
+          }
+
+          // 烧录完成标志
+          if (trimmed.includes('Programmed') || trimmed.includes('Verified')) {
+            this.progress(95, '校验成功');
+            this.log(`✓ ${trimmed}`, 'success');
+          }
+
+          // 常规日志
+          if (!trimmed.includes('[=') && !trimmed.includes('[ -')) {
+            this.log(trimmed);
+          }
+        }
+      };
+
+      this.childProcess.stdout.on('data', handleData);
+      this.childProcess.stderr.on('data', handleData);
+
+      this.childProcess.on('error', (err) => {
+        if (this.isCancelled) return;
+        this.log(`SWD 进程错误: ${err.message}`, 'error');
+        this.status('烧录出错');
+        reject(err);
+      });
+
+      this.childProcess.on('close', (code) => {
+        this.childProcess = null;
+        if (this.isCancelled) {
+          resolve({ success: false, cancelled: true });
+          return;
+        }
+
+        if (code === 0) {
+          this.progress(100, '烧录成功');
+          this.status('🎉 STM32 (SWD) 固件烧录成功！');
+          this.log('🎉 芯片写入及校验已全部通过！', 'success');
+          resolve({ success: true });
+        } else {
+          this.status('烧录失败');
+          const errorMsg = `pyOCD 异常退出 (退出码 ${code})。请检查：① 目标板是否供电；② SWD 连线 (DIO/CLK/GND) 是否松动；③ 芯片型号是否匹配。`;
+          this.log(errorMsg, 'error');
+          reject(new Error(errorMsg));
+        }
+      });
+    });
+  }
+}

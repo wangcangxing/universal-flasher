@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Universal MCU Flasher - 多合一单片机烧录器</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- 头部导航 -->
+    <header class="app-header">
+      <div class="logo-area">
+        <div class="logo-badge">⚡</div>
+        <div>
+          <h1>Universal MCU Flasher</h1>
+          <p class="subtitle">通用多合一单片机烧录控制台 (C51 / STM32)</p>
+        </div>
+      </div>
+      <div class="header-status">
+        <span class="status-dot ready"></span>
+        <span id="headerStatusText">系统就绪</span>
+      </div>
+    </header>
+
+    <!-- 芯片与烧录模式选择标签卡 -->
+    <section class="mode-tabs">
+      <button class="tab-btn active" data-mode="c51">
+        <span class="icon">📟</span> STC 8051 (串口 ISP)
+      </button>
+      <button class="tab-btn" data-mode="stm32-swd">
+        <span class="icon">🔌</span> STM32 (SWD 仿真器)
+      </button>
+      <button class="tab-btn" data-mode="stm32-isp">
+        <span class="icon">🧵</span> STM32 (串口 ISP)
+      </button>
+    </section>
+
+    <!-- 硬件操作与安全警示条（实物硬件边界保护） -->
+    <div id="safetyBanner" class="safety-banner tip">
+      <span class="banner-icon">💡</span>
+      <div class="banner-content">
+        <strong>冷启动提示：</strong>点击烧录后，若单片机已开机通电，请关闭单片机电源后重新打开（冷启动），以触发 ISP 握手通信。
+      </div>
+    </div>
+
+    <!-- 主配置面板 -->
+    <main class="main-content">
+      <div class="config-grid">
+        <!-- 串口 / 探针选择 -->
+        <div class="form-group" id="portGroup">
+          <div class="label-row">
+            <label for="portSelect">通讯端口 (COM口)</label>
+            <button id="refreshPortsBtn" class="btn-refresh" title="刷新端口列表">🔄 重新扫描</button>
+          </div>
+          <select id="portSelect" class="form-select">
+            <option value="">正在扫描可用端口...</option>
+          </select>
+        </div>
+
+        <!-- SWD 探针选择 (仅在 SWD 模式显示) -->
+        <div class="form-group hidden" id="probeGroup">
+          <div class="label-row">
+            <label for="probeSelect">SWD 硬件探针 (DAPLink / ST-Link)</label>
+            <button id="refreshProbesBtn" class="btn-refresh" title="扫描探针">🔄 扫描探针</button>
+          </div>
+          <select id="probeSelect" class="form-select">
+            <option value="">自动检测默认探针</option>
+          </select>
+        </div>
+
+        <!-- 波特率配置 -->
+        <div class="form-group" id="baudGroup">
+          <label for="baudSelect">传输波特率 (Baudrate)</label>
+          <select id="baudSelect" class="form-select">
+            <option value="115200" selected>115200 (推荐默认)</option>
+            <option value="57600">57600</option>
+            <option value="38400">38400</option>
+            <option value="9600">9600 (长线/抗干扰)</option>
+            <option value="230400">230400 (高速)</option>
+            <option value="460800">460800 (极速)</option>
+          </select>
+        </div>
+
+        <!-- 芯片具体型号 / 协议族 -->
+        <div class="form-group" id="chipFamilyGroup">
+          <label for="chipFamilySelect" id="chipFamilyLabel">芯片协议版本</label>
+          <select id="chipFamilySelect" class="form-select">
+            <!-- 动态填充 -->
+          </select>
+        </div>
+      </div>
+
+      <!-- 固件文件拖拽区域 -->
+      <div class="file-dropzone" id="fileDropzone">
+        <div class="dropzone-content">
+          <div class="dropzone-icon">📁</div>
+          <div class="dropzone-text">
+            <strong>点击浏览</strong> 或将 <code>.hex</code> / <code>.bin</code> 固件拖入此区域
+          </div>
+          <div class="selected-file" id="selectedFileInfo">尚未选择任何固件文件</div>
+        </div>
+      </div>
+
+      <!-- 进度条与状态展示 -->
+      <div class="progress-section">
+        <div class="progress-header">
+          <span class="progress-label" id="statusMessage">等待开始</span>
+          <span class="progress-percent" id="progressPercent">0%</span>
+        </div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" id="progressBar" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- 底部控制按钮 -->
+      <div class="action-bar">
+        <button id="startFlashBtn" class="btn-primary">
+          <span class="btn-icon">🚀</span> 开始一键烧录
+        </button>
+        <button id="cancelFlashBtn" class="btn-danger" disabled>
+          <span class="btn-icon">⏹</span> 中止操作
+        </button>
+        <button id="clearLogBtn" class="btn-secondary">
+          清空日志
+        </button>
+      </div>
+
+      <!-- 实时日志终端 -->
+      <div class="terminal-panel">
+        <div class="terminal-header">
+          <span>🖥 烧录实时输出 (Live Console)</span>
+          <label class="auto-scroll-toggle">
+            <input type="checkbox" id="autoScrollCheck" checked> 自动滚屏
+          </label>
+        </div>
+        <div class="terminal-body" id="logTerminal">
+          <div class="log-line info">[系统] Universal MCU Flasher 已启动就绪。请选择芯片类型与固件文件。</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

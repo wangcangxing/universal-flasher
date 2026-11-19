@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+*.log
+.vscode/
+.DS_Store
+
+# 本地工作留痕报告（永远不入库）
+执行报告-*.md

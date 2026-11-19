@@ -1,0 +1,24 @@
+{
+  "name": "universal-flasher",
+  "productName": "Universal MCU Flasher",
+  "version": "0.1.0",
+  "description": "Multi-in-one MCU Flasher desktop application supporting STC 8051 and STM32.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [
+    "mcu",
+    "flasher",
+    "stc",
+    "c51",
+    "stm32",
+    "isp",
+    "swd",
+    "pyocd",
+    "stcgal"
+  ],
+  "author": "",
+  "license": "MIT"
+}
