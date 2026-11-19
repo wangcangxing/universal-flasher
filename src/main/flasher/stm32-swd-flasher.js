@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher } from './base-flasher.js';
+import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
 
 export class Stm32SwdFlasher extends BaseFlasher {
   constructor() {
     super();
   }
 
-  async flash({ target = 'stm32f103c8', probeId = '', filePath }) {
+  // 默认用 pyOCD 内置的通用 Cortex-M 目标；stm32f103c8/f401cc/f411ce 并非 pyOCD 0.46.1 内置目标名，勿作默认值
+  async flash({ target = 'cortex_m', probeId = '', baseAddress = '', filePath }) {
     this.validateFile(filePath);
 
     this.isCancelled = false;
@@ -25,17 +26,24 @@ export class Stm32SwdFlasher extends BaseFlasher {
     if (probeId) {
       args.push('-u', probeId);
     }
+    // .bin 文件不带地址信息，需要 -a 指定加载基址（如 0x08000000）；
+    // .hex 自带地址偏移，无需 baseAddress。UI 传入可选基址时统一加上。
+    if (baseAddress) {
+      args.push('-a', baseAddress);
+    }
     args.push(filePath);
 
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {
         windowsHide: true,
+        env: getSpawnEnv(),
       });
 
       this.log('【提示】正在通过 SWD 协议建立连接，请确保仿真器与目标板接线牢固（SWDIO, SWCLK, GND, 3.3V）...', 'info');
 
       const handleData = (chunk) => {
-        const text = chunk.toString();
+        // 显式按 UTF-8 解码，避免子进程默认 gbk 造成中文乱码
+        const text = chunk.toString('utf8');
         const lines = text.split(/\r?\n/);
 
         for (const line of lines) {

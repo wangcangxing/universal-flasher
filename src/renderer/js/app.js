@@ -34,6 +34,15 @@ const clearLogBtn = document.getElementById('clearLogBtn');
 const logTerminal = document.getElementById('logTerminal');
 const autoScrollCheck = document.getElementById('autoScrollCheck');
 
+// STM32 高级参数（仅在 stm32 模式显示）
+const advancedGroup = document.getElementById('advancedGroup');
+const baseAddressGroup = document.getElementById('baseAddressGroup');
+const ispOptionsGroup = document.getElementById('ispOptionsGroup');
+const baseAddressInput = document.getElementById('baseAddressInput');
+const swapRtsDtrCheck = document.getElementById('swapRtsDtrCheck');
+const resetActiveHighCheck = document.getElementById('resetActiveHighCheck');
+const boot0ActiveLowCheck = document.getElementById('boot0ActiveLowCheck');
+
 // 模式预设定义
 const MODE_CONFIGS = {
   'c51': {
@@ -59,11 +68,11 @@ const MODE_CONFIGS = {
     bannerText: '<strong>SWD 连线提示：</strong>请用 CMSIS-DAP 或 ST-Link 仿真器连接 <strong>SWDIO、SWCLK、GND、3.3V</strong>，免拨动 BOOT 引脚直接烧录。',
     familyLabel: '目标 STM32 芯片型号',
     families: [
-      { value: 'stm32f103c8', text: 'STM32F103C8 (BluePill 经典板)' },
-      { value: 'stm32f103rc', text: 'STM32F103RC (256KB Flash)' },
-      { value: 'stm32f401cc', text: 'STM32F401CC (BlackPill)' },
-      { value: 'stm32f411ce', text: 'STM32F411CE' },
-      { value: 'auto', text: 'auto (自动检测目标架构)' },
+      { value: 'stm32f103rc', text: 'STM32F103RC (256KB)' },
+      { value: 'stm32f412xe', text: 'STM32F412XE' },
+      { value: 'stm32f412xg', text: 'STM32F412XG' },
+      { value: 'stm32f429xi', text: 'STM32F429XI' },
+      { value: 'cortex_m', text: 'Generic Cortex-M' },
     ],
     showPort: false,
     showProbe: true,
@@ -105,6 +114,12 @@ function switchMode(mode) {
   portGroup.classList.toggle('hidden', !cfg.showPort);
   probeGroup.classList.toggle('hidden', !cfg.showProbe);
   baudGroup.classList.toggle('hidden', !cfg.showBaud);
+
+  // STM32 高级参数：仅 stm32 模式显示，且按模式显示对应子项
+  const isStm32 = mode === 'stm32-swd' || mode === 'stm32-isp';
+  advancedGroup.classList.toggle('hidden', !isStm32);
+  baseAddressGroup.classList.toggle('hidden', mode !== 'stm32-swd');
+  ispOptionsGroup.classList.toggle('hidden', mode !== 'stm32-isp');
 
   // 芯片型号下拉框
   chipFamilyLabel.textContent = cfg.familyLabel;
@@ -262,6 +277,10 @@ async function handleStartFlash() {
   } else if (currentMode === 'stm32-swd') {
     config.target = chipFamilySelect.value;
     config.probeId = probeSelect.value;
+    const baseAddress = baseAddressInput.value.trim();
+    if (baseAddress) {
+      config.baseAddress = baseAddress;
+    }
   } else if (currentMode === 'stm32-isp') {
     if (!portSelect.value) {
       alert('未检测到有效串口，请先插入 USB 串口模块！');
@@ -270,6 +289,9 @@ async function handleStartFlash() {
     config.port = portSelect.value;
     config.baud = parseInt(baudSelect.value, 10) || 115200;
     config.family = chipFamilySelect.value;
+    config.swapRtsDtr = swapRtsDtrCheck.checked;
+    config.resetActiveHigh = resetActiveHighCheck.checked;
+    config.boot0ActiveLow = boot0ActiveLowCheck.checked;
   }
 
   updateProgress(0, '正在初始化烧录任务...');
@@ -324,7 +346,7 @@ function init() {
     fileDropzone.classList.remove('dragover');
   });
 
-  fileDropzone.addEventListener('drop', (e) => {
+  fileDropzone.addEventListener('drop', async (e) => {
     e.preventDefault();
     e.stopPropagation();
     fileDropzone.classList.remove('dragover');
@@ -332,11 +354,19 @@ function init() {
     if (e.dataTransfer && e.dataTransfer.files.length > 0) {
       const file = e.dataTransfer.files[0];
       const ext = file.name.split('.').pop().toLowerCase();
-      if (['hex', 'bin'].includes(ext)) {
-        setFirmwareFile(file.path);
-      } else {
+      if (!['hex', 'bin'].includes(ext)) {
         alert('仅支持 .hex 与 .bin 格式的固件文件！');
+        return;
       }
+
+      let filePath;
+      if (window.flasherApi && typeof window.flasherApi.getPathForFile === 'function') {
+        filePath = await window.flasherApi.getPathForFile(file);
+      } else {
+        filePath = file.name;
+        appendLog('警告：当前环境不支持获取拖放文件的完整路径 (getPathForFile 不可用)，已回退为仅使用文件名 ' + file.name + '。若烧录失败，请改用“点击浏览”选择固件。', 'warn');
+      }
+      setFirmwareFile(filePath);
     }
   });
 

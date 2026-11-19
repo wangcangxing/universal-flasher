@@ -1,12 +1,21 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher } from './base-flasher.js';
+import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
 
 export class Stm32IspFlasher extends BaseFlasher {
   constructor() {
     super();
   }
 
-  async flash({ port, baud = 115200, family = 'F1', filePath }) {
+  async flash({
+    port,
+    baud = 115200,
+    family = 'F1',
+    filePath,
+    swapRtsDtr = false,
+    resetActiveHigh = false,
+    boot0ActiveLow = false,
+    baseAddress = '',
+  }) {
     this.validateFile(filePath);
     if (!port) {
       throw new Error('未选择串口（COM口）！');
@@ -27,18 +36,32 @@ export class Stm32IspFlasher extends BaseFlasher {
       '-w', // 写入
       '-v', // 校验
       '-f', family || 'F1',
-      filePath
     ];
+
+    // 串口控制信号极性选项（适配不同 USB-TTL 模块的 RTS/DTR 接线）
+    if (swapRtsDtr) args.push('-s');
+    if (resetActiveHigh) args.push('-R');
+    if (boot0ActiveLow) args.push('-B');
+
+    // .bin 无地址信息，用 -a 指定加载基址；.hex 自带偏移，stm32loader 会自行读取。
+    const isHex = /\.hex$/i.test(filePath);
+    if (baseAddress && !isHex) {
+      args.push('-a', baseAddress);
+    }
+
+    args.push(filePath);
 
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {
         windowsHide: true,
+        env: getSpawnEnv(),
       });
 
       this.status('正在连接 STM32 系统 Bootloader...');
 
       const handleData = (chunk) => {
-        const text = chunk.toString();
+        // 显式按 UTF-8 解码，避免子进程默认 gbk 造成中文乱码
+        const text = chunk.toString('utf8');
         const lines = text.split(/\r?\n/);
 
         for (const line of lines) {
@@ -72,17 +95,20 @@ export class Stm32IspFlasher extends BaseFlasher {
             this.log('✓ 数据校验完全一致 (Verification OK)', 'success');
           }
 
-          // 进度百分比抓取 (如: Writing [######     ]  45%)
+          // 进度百分比抓取。必须先判 Verifying 再判 Writing：
+          // stm32loader 的进度行形如 "Writing [####  ] 45%" / "Verifying [####] 45%"。
+          // 原逻辑把任何非 Verifying 行都当写入，导致无关行被误判为写入进度。
           const percentMatch = trimmed.match(/(\d+)%/);
           if (percentMatch) {
             const rawPercent = parseInt(percentMatch[1], 10);
-            if (trimmed.includes('Writing') || !trimmed.includes('Verifying')) {
-              const mapped = 30 + Math.round(rawPercent * 0.50);
-              this.progress(mapped, `写入中: ${rawPercent}%`);
-            } else if (trimmed.includes('Verifying')) {
+            if (trimmed.includes('Verifying')) {
               const mapped = 80 + Math.round(rawPercent * 0.18);
               this.progress(mapped, `校验中: ${rawPercent}%`);
+            } else if (trimmed.includes('Writing')) {
+              const mapped = 30 + Math.round(rawPercent * 0.50);
+              this.progress(mapped, `写入中: ${rawPercent}%`);
             }
+            // 既不含 Verifying 也不含 Writing 的行一律忽略，绝不作为进度上报
           }
 
           if (!trimmed.includes('#') && !trimmed.includes('%')) {

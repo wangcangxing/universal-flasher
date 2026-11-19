@@ -8,7 +8,7 @@
 
 - **一站式多芯片支持**：
   - **STC 8051 全系列**：支持 STC89C51/52RC、STC12、STC15、STC8 等全系列芯片，具备自动冷启动捕获与平滑进度条显示。
-  - **STM32 (SWD 模式)**：通过标准 CMSIS-DAP、DAPLink、ST-Link 等硬件探针高速烧录，支持 STM32F103、F401 等常见芯片。
+  - **STM32 (SWD 模式)**：通过标准 CMSIS-DAP、DAPLink、ST-Link 等硬件探针高速烧录。内置通用 `cortex_m` 目标可适配多数 Cortex-M 芯片；带内置目标的型号（如 `stm32f103rc`、`stm32f412xe/xg`、`stm32f429xi`）可直接使用，其他型号可通过 CMSIS Pack 支持（详见下文「SWD 目标芯片说明」）。
   - **STM32 (串口 ISP 模式)**：无需任何硬件仿真器，仅通过一根 USB 转串口线即可完成 STM32 的擦除、写入与数据校验。
 - **现代化科技感交互**：
   - 串口免编译自动扫描（基于系统底层 WMI，零 C++ 原生模块编译依赖，开箱即用）；
@@ -32,13 +32,18 @@
   3. **将单片机电源关闭，然后重新打开**，软件将自动捕获握手信号并推进烧录。
 
 ### 2. STM32 单片机（SWD 仿真器模式）
+* **SWD 目标芯片说明（重要）**：
+  * pyOCD 0.46.1 内置的 STM32 目标**并不包含** `stm32f103c8`（BluePill）、`stm32f401cc`、`stm32f411ce`（BlackPill）这些具体型号，也不存在名为 `auto` 的目标；请勿在界面上按旧说法误以为它们是内置目标。
+  * 当前 pyOCD 0.46.1 **内置可用**的目标包括：`stm32f103rc`、`stm32f412xe`、`stm32f412xg`、`stm32f429xi`，以及**通用目标 `cortex_m`**。
+  * 对大多数 Cortex-M 芯片，可直接使用通用目标 `cortex_m`（配合下面的接线）进行烧录；若需要芯片专属的 Flash 算法 / 内存映射，请安装对应的 **CMSIS Pack**，并在启动时通过 `pyocd --pack <pack文件>` 指定（也可在 `FLASHER_PYTHON` 指向的 Python 环境中用 `pyocd pack install <厂商>` 下载）。
 * **连线**：
-  * CMSIS-DAP / ST-Link `SWDIO` ➔ STM32 `SWDIO (PA13)`
-  * CMSIS-DAP / ST-Link `SWCLK` ➔ STM32 `SWCLK (PA14)`
-  * 仿真器 `GND` ➔ STM32 `GND`
-  * 仿真器 `3.3V` ➔ STM32 `3.3V`
+  * CMSIS-DAP / ST-Link `SWDIO` ➔ 目标芯片 `SWDIO (PA13，多数 STM32 F1/F4)`
+  * CMSIS-DAP / ST-Link `SWCLK` ➔ 目标芯片 `SWCLK (PA14，多数 STM32 F1/F4)`
+  * 仿真器 `GND` ➔ 目标芯片 `GND`（**必须共地**）
+  * 仿真器 `VTref / 3.3V` ➔ 目标芯片 `VDD / 3.3V`（给探针提供参考电压；若目标板已自供电，通常只接 VTref 即可，**勿与外部电源冲突**）
 * **操作要点**：
-  * 直接点击「开始一键烧录」，免拨动任何 BOOT 引脚，烧录后自动复位运行。
+  * 选择内置目标（如 `stm32f103rc`）或通用目标 `cortex_m`，直接点击「开始一键烧录」，免拨动任何 BOOT 引脚，烧录后自动复位运行。
+  * 具体 SWDIO/SWCLK 引脚以所用芯片的数据手册为准；部分型号复用其他引脚，请按实际板卡调整接线。
 
 ### 3. STM32 单片机（串口 ISP 模式）
 * **硬件安全警告**：
@@ -64,6 +69,8 @@
 | **STM32 SWD 驱动** | [pyOCD](https://github.com/pyocd/pyOCD) | Python | **Apache-2.0** |
 | **STM32 串口 ISP 驱动** | [stm32loader](https://github.com/florisla/stm32loader) | Python | **GPL-3.0** |
 
+> ⚠️ **stm32loader 许可证提示**：`stm32loader` 采用 **GPL-3.0**（强 Copyleft）。若把它**打包/捆绑**进本产品一起分发，整个衍生作品可能需要按 GPL-3.0 开源，与本项目 MIT 许可冲突。建议：**以外部进程方式调用**用户自行安装的 `stm32loader`（保持其独立分发、不随本产品捆绑），或将 GPL 部分**单独分发**并遵守 GPL-3.0 的源码提供与许可要求。不要在本仓库内直接复制/修改其源码后按 MIT 发布。
+
 ---
 
 ## 🚀 启动方式
@@ -74,3 +81,37 @@
   cd D:\program\universal-flasher
   npm start
   ```
+
+---
+
+## 🧑‍💻 开发 / 测试 (Development / 测试)
+
+**安装依赖（含 Electron 44.7.2 开发依赖，版本已由 `package-lock.json` 锁定）：**
+```bash
+cd D:\program\universal-flasher
+npm install
+```
+
+**运行测试（无需硬件，纯逻辑测试 + pyOCD 目标清单核对）：**
+```bash
+npm test
+# 等价于：
+node --test tests/*.test.mjs
+```
+
+**指定 Python 解释器（`FLASHER_PYTHON` 环境变量）：**
+
+底层烧录引擎（stcgal / pyOCD / stm32loader）以 Python 子进程方式调用。`findPython()` 会在启动时自动探测**同时装好 `stcgal`/`pyocd`/`stm32loader` 三个模块**的解释器（依次尝试 `FLASHER_PYTHON` 覆盖 → Windows 的 `py -3` → PATH 上的 `python`/`python3` → 旧的 `D:\Python312\python.exe` 兜底）。若自动探测到的是缺依赖的解释器，日志会明确告警。如需指定某个 Python（例如已装好依赖的虚拟环境），在启动前设置 `FLASHER_PYTHON`：
+
+```powershell
+# PowerShell（临时生效，仅当前终端会话）
+$env:FLASHER_PYTHON = "C:\path\to\your\python.exe"
+npm start
+```
+```cmd
+:: CMD
+set FLASHER_PYTHON=C:\path\to\your\python.exe
+npm start
+```
+
+该变量由主进程的 `findPython()` 读取；须指向一个**已安装所需 Python 包**（`pyocd`、`stcgal`、`stm32loader`）的解释器。测试脚本中的 pyOCD 目标核对默认使用 `D:\Python312\python.exe`，可通过 `FLASHER_PYTHON` 覆盖。

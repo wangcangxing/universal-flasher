@@ -1,8 +1,8 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { findPython } from './flasher/base-flasher.js';
 
 const execAsync = promisify(exec);
-const PYTHON_PATH = 'D:\\Python312\\python.exe';
 
 /**
  * 扫描系统当前可用的 COM 串口（免 node-gyp 原生编译依赖，直接调用 WMI）
@@ -24,6 +24,8 @@ export async function getSerialPorts() {
     const ports = [];
     for (const item of parsed) {
       if (!item || !item.Name) continue;
+      // 过滤蓝牙虚拟串口（BTHENUM / Bluetooth），它们不是真实的 USB 烧录串口
+      if (item.DeviceID && /BTHENUM|Bluetooth/i.test(item.DeviceID)) continue;
       const match = item.Name.match(/\((COM\d+)\)/i);
       if (match) {
         ports.push({
@@ -52,18 +54,22 @@ export async function getSerialPorts() {
  * 扫描当前连接的 CMSIS-DAP / ST-Link 等 SWD 硬件探针
  */
 export async function getSwdProbes() {
+  const pythonPath = findPython();
   try {
-    const cmd = `"${PYTHON_PATH}" -m pyocd list -p -H`;
+    const cmd = `"${pythonPath}" -m pyocd list -p -H`;
     const { stdout } = await execAsync(cmd, {
       windowsHide: true,
       timeout: 6000,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
     });
     const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const probes = [];
 
     for (const line of lines) {
       if (line.includes('No available debug probes')) continue;
-      // 每一行是一个探针，格式如: #  Probe Name  Unique ID
+      // pyocd list -p -H 以 2+ 空格分列: [0] #, [1] Probe/Board, [2] Unique ID, [3] Target
+      // 注意列顺序：uid 来自第 2 列，id（枚举序号）来自第 0 列。
       const parts = line.split(/\s{2,}/);
       if (parts.length >= 2) {
         probes.push({

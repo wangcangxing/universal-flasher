@@ -91,6 +91,30 @@
         </div>
       </div>
 
+      <!-- STM32 高级参数（仅 stm32 模式显示，由 app.js 切换子项可见性） -->
+      <div class="advanced-group hidden" id="advancedGroup">
+        <details class="advanced-details">
+          <summary>⚙ 高级烧录参数（可选）</summary>
+          <div class="advanced-body">
+            <div class="form-group" id="baseAddressGroup">
+              <label for="baseAddressInput">固件基地址 (仅 .bin 需要, 如 0x08000000)</label>
+              <input type="text" id="baseAddressInput" class="form-input" placeholder="留空则使用 Flash 起始地址" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="form-group" id="ispOptionsGroup">
+              <label class="checkbox-line">
+                <input type="checkbox" id="swapRtsDtrCheck"> 交换 RTS/DTR
+              </label>
+              <label class="checkbox-line">
+                <input type="checkbox" id="resetActiveHighCheck"> 复位高有效
+              </label>
+              <label class="checkbox-line">
+                <input type="checkbox" id="boot0ActiveLowCheck"> BOOT0 低有效
+              </label>
+            </div>
+          </div>
+        </details>
+      </div>
+
       <!-- 固件文件拖拽区域 -->
       <div class="file-dropzone" id="fileDropzone">
         <div class="dropzone-content">

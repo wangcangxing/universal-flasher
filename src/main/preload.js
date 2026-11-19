@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('flasherApi', {
   scanPorts: () => ipcRenderer.invoke('scan-ports'),
@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('flasherApi', {
   selectFirmwareFile: () => ipcRenderer.invoke('select-firmware-file'),
   startFlash: (config) => ipcRenderer.invoke('start-flash', config),
   cancelFlash: () => ipcRenderer.invoke('cancel-flash'),
+
+  // File.path 在 Electron 32 已移除；使用 webUtils.getPathForFile 安全取回拖放文件路径
+  getPathForFile: (file) => webUtils.getPathForFile(file),
 
   onLog: (callback) => {
     const handler = (_event, data) => callback(data);

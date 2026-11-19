@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher } from './base-flasher.js';
+import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
 
 export class StcFlasher extends BaseFlasher {
   constructor() {
@@ -29,15 +29,18 @@ export class StcFlasher extends BaseFlasher {
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {
         windowsHide: true,
+        env: getSpawnEnv(),
       });
 
       this.status('⏳ 等待单片机冷启动（请给单片机断电后重新上电）...');
       this.log('【提示】stcgal 正在监听串口。请将单片机电源关闭，然后重新打开...', 'warn');
 
       let stderrBuf = '';
+      let writingPhase = false; // tqdm 写入阶段标志，用于处理分块输出的裸百分比行
 
       const handleData = (chunk) => {
-        const text = chunk.toString();
+        // 显式按 UTF-8 解码，避免子进程默认 gbk 造成中文乱码
+        const text = chunk.toString('utf8');
         stderrBuf += text;
 
         const lines = text.split(/\r?\n/);
@@ -45,12 +48,14 @@ export class StcFlasher extends BaseFlasher {
           const trimmed = line.trim();
           if (!trimmed) continue;
 
-          // 握手捕获
-          if (trimmed.includes('Waiting for MCU, please cycle power: done')) {
+          // 握手捕获：stcgal 的 "Waiting for MCU, please cycle power: " 可能换行输出，
+          // "done" 未必与提示在同一行，因此分别识别两种状态。
+          if (/Waiting for MCU, please cycle power:\s*done/i.test(trimmed)) {
             this.status('已成功与单片机握手！正在读取芯片信息...');
             this.progress(10, '握手成功');
             this.log('✓ 成功握手，单片机已响应冷启动', 'success');
-          } else if (trimmed.includes('Waiting for MCU, please cycle power:')) {
+          } else if (trimmed.includes('Waiting for MCU, please cycle power')) {
+            // 尚未完成的握手：提示用户冷启动，不要误报为失败
             this.status('⏳ 等待单片机冷启动（请断开电源后重新上电）...');
           }
 
@@ -69,10 +74,17 @@ export class StcFlasher extends BaseFlasher {
             this.log('✓ Flash 扇区擦除完成');
           }
 
-          // 写入进度百分比抓取 (如: Writing 8192 bytes:  50% [======   ])
-          const progressMatch = trimmed.match(/Writing\s+\d+\s+bytes:\s+(\d+)%/i);
-          if (progressMatch) {
+          // 写入进度百分比抓取。
+          // stcgal 1.10 使用 tqdm，形如 "Writing flash:  50%|#####     | 8192/16384"；
+          // tqdm 会分块刷新，同一行可能只有裸百分比，因此用 writingPhase 追踪写入阶段。
+          if (/Writing flash/i.test(trimmed)) {
+            this.status('正在写入固件数据...');
+          }
+          const isWritingLine = /Writing flash/i.test(trimmed) || writingPhase;
+          const progressMatch = trimmed.match(/(\d+)%/);
+          if (isWritingLine && progressMatch) {
             const rawPercent = parseInt(progressMatch[1], 10);
+            writingPhase = rawPercent < 100;
             // 将 0-100 映射到 25% - 90%
             const mapped = 25 + Math.round(rawPercent * 0.65);
             this.progress(mapped, `正在写入: ${rawPercent}%`);
@@ -88,8 +100,9 @@ export class StcFlasher extends BaseFlasher {
             this.log('串口已断开连接');
           }
 
-          // 常规日志输出
-          if (!trimmed.includes('Writing') || trimmed.includes('done')) {
+          // 常规日志输出：屏蔽 tqdm 进度条行（含进度条竖线或裸百分比），保留阶段完成提示
+          const isTqdmLine = isWritingLine && (trimmed.includes('|') || /(\d+)%/.test(trimmed));
+          if (!isTqdmLine && (!trimmed.includes('Writing') || trimmed.includes('done'))) {
             this.log(trimmed);
           }
         }
