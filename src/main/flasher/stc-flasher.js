@@ -1,30 +1,63 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
+
+/**
+ * 构造 stcgal 命令行参数（纯函数，便于单测、不触碰硬件）。
+ *
+ * 参照 PZ-ISP / STC-ISP 官方工具的核心流程：两阶段波特率握手（低波特率握手 ->
+ * 测晶振频率 -> 切高速传输）由 stcgal 内部自动完成，这里只需把参数透传：
+ *  - handshake  对应 -l（握手波特率，默认 2400）
+ *  - trim       对应 -t（IRC 频率）。注意 stcgal 源码 frontend.py 是 round(opts.trim*1000)，
+ *               help 里写 kHz 是错的，实际输入单位是 MHz（如 11.0592），仅 STC15+ 有效。
+ *  - eepromFile 作为第二个位置参数，stcgal 支持同时烧录 code + eeprom。
+ */
+export function buildStcArgs({
+  port,
+  baud = 115200,
+  protocol = 'auto',
+  filePath,
+  handshake,
+  trim,
+  eepromFile,
+}) {
+  const args = [
+    '-m', 'stcgal',
+    '-P', protocol || 'auto',
+    '-p', port,
+    '-b', String(baud),
+  ];
+  if (handshake) args.push('-l', String(handshake));
+  if (trim) args.push('-t', String(trim));
+  args.push(filePath);
+  if (eepromFile) args.push(eepromFile);
+  return args;
+}
 
 export class StcFlasher extends BaseFlasher {
   constructor() {
     super();
   }
 
-  async flash({ port, baud = 115200, protocol = 'auto', filePath }) {
+  async flash({ port, baud = 115200, protocol = 'auto', filePath, handshake, trim, eepromFile }) {
     this.validateFile(filePath);
     if (!port) {
       throw new Error('未选择串口（COM口）！');
+    }
+    if (eepromFile && !fs.existsSync(eepromFile)) {
+      throw new Error(`EEPROM 文件不存在: ${eepromFile}`);
     }
 
     this.isCancelled = false;
     this.status('正在启动 STC 烧录引擎 (stcgal)...');
     this.progress(0, '准备就绪');
-    this.log(`目标芯片: STC 8051 | 协议: ${protocol} | 串口: ${port} | 波特率: ${baud}`);
+    this.log(`目标芯片: STC 8051 | 协议: ${protocol} | 串口: ${port} | 传输波特率: ${baud}`);
+    if (handshake) this.log(`握手波特率: ${handshake}（stcgal 将自动测频并切换到 ${baud}）`);
+    if (trim) this.log(`IRC 目标频率: ${trim} MHz（STC15+ 生效）`);
     this.log(`固件文件: ${filePath}`);
+    if (eepromFile) this.log(`EEPROM 文件: ${eepromFile}`);
 
-    const args = [
-      '-m', 'stcgal',
-      '-P', protocol || 'auto',
-      '-p', port,
-      '-b', String(baud),
-      filePath
-    ];
+    const args = buildStcArgs({ port, baud, protocol, filePath, handshake, trim, eepromFile });
 
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {

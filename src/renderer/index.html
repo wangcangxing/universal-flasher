@@ -115,6 +115,38 @@
         </details>
       </div>
 
+      <!-- C51 高级参数（仅 c51 模式显示，参照 PZ-ISP / STC-ISP） -->
+      <div class="advanced-group hidden" id="c51AdvancedGroup">
+        <details class="advanced-details">
+          <summary>⚙ 高级参数：握手波特率 / IRC / EEPROM（可选）</summary>
+          <div class="advanced-body">
+            <div class="form-group">
+              <label for="handshakeSelect">握手波特率 (默认 2400，stcgal 自动测频后切到传输波特率)</label>
+              <select id="handshakeSelect" class="form-select">
+                <option value="2400" selected>2400 (默认)</option>
+                <option value="1200">1200</option>
+                <option value="4800">4800</option>
+                <option value="9600">9600</option>
+                <option value="19200">19200</option>
+                <option value="38400">38400</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="trimInput">IRC 目标频率 MHz (仅 STC15+，留空由芯片自行测频)</label>
+              <input type="text" id="trimInput" class="form-input" placeholder="如 11.0592" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="form-group">
+              <label>EEPROM 数据文件（可选，与固件一同烧录）</label>
+              <div class="label-row">
+                <button id="selectEepromBtn" class="btn-refresh" type="button">📂 选择 EEPROM 文件</button>
+                <button id="clearEepromBtn" class="btn-refresh" type="button">✕ 清除</button>
+              </div>
+              <div class="selected-file" id="eepromFileInfo">未选择（不烧录 EEPROM）</div>
+            </div>
+          </div>
+        </details>
+      </div>
+
       <!-- 固件文件拖拽区域 -->
       <div class="file-dropzone" id="fileDropzone">
         <div class="dropzone-content">

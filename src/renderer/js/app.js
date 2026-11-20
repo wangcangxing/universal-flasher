@@ -43,6 +43,15 @@ const swapRtsDtrCheck = document.getElementById('swapRtsDtrCheck');
 const resetActiveHighCheck = document.getElementById('resetActiveHighCheck');
 const boot0ActiveLowCheck = document.getElementById('boot0ActiveLowCheck');
 
+// C51 高级参数（参照 PZ-ISP / STC-ISP：握手波特率、IRC 频率、EEPROM）
+const c51AdvancedGroup = document.getElementById('c51AdvancedGroup');
+const handshakeSelect = document.getElementById('handshakeSelect');
+const trimInput = document.getElementById('trimInput');
+const selectEepromBtn = document.getElementById('selectEepromBtn');
+const eepromFileInfo = document.getElementById('eepromFileInfo');
+const clearEepromBtn = document.getElementById('clearEepromBtn');
+let selectedEepromFile = '';
+
 // 模式预设定义
 const MODE_CONFIGS = {
   'c51': {
@@ -120,6 +129,9 @@ function switchMode(mode) {
   advancedGroup.classList.toggle('hidden', !isStm32);
   baseAddressGroup.classList.toggle('hidden', mode !== 'stm32-swd');
   ispOptionsGroup.classList.toggle('hidden', mode !== 'stm32-isp');
+
+  // C51 高级参数：仅 c51 模式显示
+  if (c51AdvancedGroup) c51AdvancedGroup.classList.toggle('hidden', mode !== 'c51');
 
   // 芯片型号下拉框
   chipFamilyLabel.textContent = cfg.familyLabel;
@@ -211,6 +223,28 @@ function setFirmwareFile(filePath) {
   appendLog(`已装载固件文件: ${filePath}`, 'info');
 }
 
+// 选择/清除 EEPROM 数据文件（STC 可与固件同时烧录，对应 stcgal 第二个位置参数）
+async function pickEepromFile() {
+  if (!window.flasherApi || typeof window.flasherApi.selectEepromFile !== 'function') {
+    alert('当前环境不支持选择 EEPROM 文件。');
+    return;
+  }
+  const file = await window.flasherApi.selectEepromFile();
+  if (file) {
+    selectedEepromFile = file;
+    eepromFileInfo.textContent = file;
+    eepromFileInfo.title = file;
+    appendLog(`已装载 EEPROM 文件: ${file}`, 'info');
+  }
+}
+
+function clearEepromFile() {
+  selectedEepromFile = '';
+  eepromFileInfo.textContent = '未选择（不烧录 EEPROM）';
+  eepromFileInfo.title = '';
+  appendLog('已清除 EEPROM 文件。', 'info');
+}
+
 // 添加日志
 function appendLog(text, level = 'info') {
   const line = document.createElement('div');
@@ -274,6 +308,15 @@ async function handleStartFlash() {
     config.port = portSelect.value;
     config.baud = parseInt(baudSelect.value, 10) || 115200;
     config.protocol = chipFamilySelect.value;
+    if (handshakeSelect && handshakeSelect.value) {
+      config.handshake = parseInt(handshakeSelect.value, 10);
+    }
+    if (trimInput && trimInput.value.trim()) {
+      config.trim = parseFloat(trimInput.value.trim());
+    }
+    if (selectedEepromFile) {
+      config.eepromFile = selectedEepromFile;
+    }
   } else if (currentMode === 'stm32-swd') {
     config.target = chipFamilySelect.value;
     config.probeId = probeSelect.value;
@@ -330,6 +373,10 @@ function init() {
   // 刷新按钮
   refreshPortsBtn.addEventListener('click', scanPorts);
   refreshProbesBtn.addEventListener('click', scanProbes);
+
+  // C51 高级参数：EEPROM 选择与清除
+  if (selectEepromBtn) selectEepromBtn.addEventListener('click', pickEepromFile);
+  if (clearEepromBtn) clearEepromBtn.addEventListener('click', clearEepromFile);
 
   // 文件选择与拖拽
   fileDropzone.addEventListener('click', pickFile);

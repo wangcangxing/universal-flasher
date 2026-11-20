@@ -36,6 +36,20 @@ export function registerIpcHandlers(mainWindow) {
     return result.filePaths[0];
   });
 
+  // 3b. EEPROM 文件选择弹窗（STC 可与固件同时烧录）
+  ipcMain.handle('select-eeprom-file', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择 EEPROM 数据文件（可选，留空则不烧录 EEPROM）',
+      filters: [
+        { name: 'EEPROM 数据 (*.bin; *.hex)', extensions: ['bin', 'hex'] },
+        { name: '所有文件 (*.*)', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+
   // 4. 开始烧录
   ipcMain.handle('start-flash', async (_event, config) => {
     if (activeFlasher) {

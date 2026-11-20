@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('flasherApi', {
   scanPorts: () => ipcRenderer.invoke('scan-ports'),
   scanSwdProbes: () => ipcRenderer.invoke('scan-swd-probes'),
   selectFirmwareFile: () => ipcRenderer.invoke('select-firmware-file'),
+  selectEepromFile: () => ipcRenderer.invoke('select-eeprom-file'),
   startFlash: (config) => ipcRenderer.invoke('start-flash', config),
   cancelFlash: () => ipcRenderer.invoke('cancel-flash'),
 
