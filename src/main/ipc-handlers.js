@@ -1,12 +1,27 @@
-import { ipcMain, dialog } from 'electron';
+import { ipcMain, dialog, app } from 'electron';
+import path from 'node:path';
 import { getSerialPorts, getSwdProbes } from './serial-scanner.js';
-import { StcFlasher } from './flasher/stc-flasher.js';
-import { Stm32SwdFlasher } from './flasher/stm32-swd-flasher.js';
-import { Stm32IspFlasher } from './flasher/stm32-isp-flasher.js';
+import { createFlasher } from './flasher/flasher-registry.js';
+import { checkEnvironment } from './env-doctor.js';
+import { ConfigStore } from './config-store.js';
 
 let activeFlasher = null;
 
 export function registerIpcHandlers(mainWindow) {
+  const configStore = new ConfigStore(path.join(app.getPath('userData'), 'flasher-config.json'));
+
+  // 0. 环境体检与配置持久化
+  ipcMain.handle('check-environment', async () => {
+    return await checkEnvironment();
+  });
+
+  ipcMain.handle('load-config', () => {
+    return configStore.load();
+  });
+
+  ipcMain.handle('save-config', (_event, patch) => {
+    return configStore.save(patch);
+  });
   // 1. 扫描串口
   ipcMain.handle('scan-ports', async () => {
     return await getSerialPorts();
@@ -57,16 +72,7 @@ export function registerIpcHandlers(mainWindow) {
     }
 
     const { mode, ...params } = config;
-
-    if (mode === 'c51') {
-      activeFlasher = new StcFlasher();
-    } else if (mode === 'stm32-swd') {
-      activeFlasher = new Stm32SwdFlasher();
-    } else if (mode === 'stm32-isp') {
-      activeFlasher = new Stm32IspFlasher();
-    } else {
-      throw new Error(`不支持的烧录模式: ${mode}`);
-    }
+    activeFlasher = createFlasher(mode);
 
     // 绑定事件推送回渲染进程
     activeFlasher.on('log', (payload) => {
@@ -104,5 +110,23 @@ export function registerIpcHandlers(mainWindow) {
       return true;
     }
     return false;
+  });
+
+  // 6. 自定义标题栏窗口控制
+  ipcMain.handle('window-minimize', () => {
+    mainWindow.minimize();
+  });
+
+  ipcMain.handle('window-toggle-maximize', () => {
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+    } else {
+      mainWindow.maximize();
+    }
+    return mainWindow.isMaximized();
+  });
+
+  ipcMain.handle('window-close', () => {
+    mainWindow.close();
   });
 }

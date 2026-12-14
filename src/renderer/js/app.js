@@ -12,6 +12,9 @@ const baudGroup = document.getElementById('baudGroup');
 const chipFamilyGroup = document.getElementById('chipFamilyGroup');
 const chipFamilyLabel = document.getElementById('chipFamilyLabel');
 const chipFamilySelect = document.getElementById('chipFamilySelect');
+const extraSelectGroup = document.getElementById('extraSelectGroup');
+const extraSelectLabel = document.getElementById('extraSelectLabel');
+const extraSelect = document.getElementById('extraSelect');
 
 const portSelect = document.getElementById('portSelect');
 const refreshPortsBtn = document.getElementById('refreshPortsBtn');
@@ -102,8 +105,142 @@ const MODE_CONFIGS = {
     showProbe: false,
     showBaud: true,
     defaultBaud: '115200'
+  },
+  'esp': {
+    bannerClass: 'tip',
+    bannerIcon: '📡',
+    bannerText: '<strong>ESP 下载提示：</strong>大多数开发板支持自动进入下载模式；若一直卡在 Connecting...，请<strong>按住 BOOT(IO0) 键不放，短按一次 EN(RST)</strong> 后松开。3.3V 供电芯片切勿接 5V TTL！',
+    familyLabel: 'ESP 芯片型号',
+    families: [
+      { value: 'auto', text: 'auto (自动识别 ESP 系列)' },
+      { value: 'esp32', text: 'ESP32 (经典双核)' },
+      { value: 'esp32s3', text: 'ESP32-S3' },
+      { value: 'esp32c3', text: 'ESP32-C3 (RISC-V)' },
+      { value: 'esp32c6', text: 'ESP32-C6' },
+      { value: 'esp32s2', text: 'ESP32-S2' },
+      { value: 'esp8266', text: 'ESP8266' },
+    ],
+    showPort: true,
+    showProbe: false,
+    showBaud: true,
+    defaultBaud: '460800'
+  },
+  'wch': {
+    bannerClass: 'tip',
+    bannerIcon: '🦀',
+    bannerText: '<strong>沁恒 ISP 提示：</strong>USB ISP 模式请先<strong>按住 BOOT 键再插入 USB</strong>（需 WinUSB 或 CH375 驱动）；串口 ISP 模式请接串口并确保 BOOT 引脚有效。',
+    familyLabel: '目标芯片家族 (自动识别)',
+    families: [
+      { value: 'ch32', text: 'CH32V / CH32F / CH5xx 全系 (wchisp 自动识别)' },
+    ],
+    extraLabel: '传输方式 (Transport)',
+    extras: [
+      { value: 'usb', text: 'USB ISP (直连芯片原生 USB，推荐)' },
+      { value: 'serial', text: '串口 ISP (通过 USB-TTL 模块)' },
+    ],
+    showPort: false,
+    showProbe: false,
+    showBaud: false,
+    defaultBaud: '115200'
+  },
+  'avr': {
+    bannerClass: 'tip',
+    bannerIcon: '♾️',
+    bannerText: '<strong>AVR / Arduino 提示：</strong>Arduino UNO 选 <code>arduino</code> + 115200；老款 Nano Bootloader 请切至 <code>57600</code>；使用 USBasp 编程器无需选择 COM 口。',
+    familyLabel: 'AVR 芯片型号 (Part)',
+    families: [
+      { value: 'm328p', text: 'ATmega328P (Arduino UNO / Nano)' },
+      { value: 'm2560', text: 'ATmega2560 (Arduino Mega 2560)' },
+      { value: 'm32u4', text: 'ATmega32U4 (Leonardo / Pro Micro)' },
+      { value: 'm16', text: 'ATmega16' },
+      { value: 'm8', text: 'ATmega8' },
+      { value: 't85', text: 'ATtiny85' },
+    ],
+    extraLabel: '编程器协议 (Programmer)',
+    extras: [
+      { value: 'arduino', text: 'arduino (UNO / Nano 串口 Bootloader)' },
+      { value: 'wiring', text: 'wiring (Mega 2560 串口 Bootloader)' },
+      { value: 'usbasp', text: 'usbasp (USBasp 硬件编程器，免串口)' },
+      { value: 'stk500v1', text: 'stk500v1 (通用串口 ISP)' },
+    ],
+    showPort: true,
+    showProbe: false,
+    showBaud: true,
+    defaultBaud: '115200'
   }
 };
+
+let savedConfig = { lastMode: 'c51', modeSettings: {}, recentFiles: [] };
+
+const recentFilesBar = document.getElementById('recentFilesBar');
+const recentFilesSelect = document.getElementById('recentFilesSelect');
+const openDoctorBtn = document.getElementById('openDoctorBtn');
+const doctorModal = document.getElementById('doctorModal');
+const closeDoctorBtn = document.getElementById('closeDoctorBtn');
+const recheckDoctorBtn = document.getElementById('recheckDoctorBtn');
+const doctorBody = document.getElementById('doctorBody');
+const doctorSummary = document.getElementById('doctorSummary');
+
+function renderRecentFiles(files = []) {
+  if (!recentFilesBar || !recentFilesSelect) return;
+  if (!files || files.length === 0) {
+    recentFilesBar.classList.add('hidden');
+    recentFilesSelect.innerHTML = '';
+    return;
+  }
+  recentFilesBar.classList.remove('hidden');
+  recentFilesSelect.innerHTML = '<option value="">-- 选择历史固件 --</option>';
+  for (const f of files) {
+    const opt = document.createElement('option');
+    opt.value = f;
+    opt.textContent = f;
+    recentFilesSelect.appendChild(opt);
+  }
+}
+
+function persistCurrentModeState(extraPatch = {}) {
+  if (!window.flasherApi?.saveConfig) return;
+  const modeSettings = {
+    [currentMode]: {
+      chipFamily: chipFamilySelect.value,
+      baud: baudSelect.value,
+      extra: extraSelect.value,
+      baseAddress: baseAddressInput?.value || '',
+    },
+  };
+  window.flasherApi.saveConfig({ lastMode: currentMode, modeSettings, ...extraPatch }).then((next) => {
+    if (next) {
+      savedConfig = next;
+      renderRecentFiles(next.recentFiles);
+    }
+  }).catch(() => {});
+}
+
+async function runDoctorModal() {
+  if (!doctorModal || !window.flasherApi?.checkEnvironment) return;
+  doctorModal.classList.remove('hidden');
+  doctorBody.innerHTML = '<div class="doctor-loading">正在探测本机 Python 与各芯片烧录引擎...</div>';
+  doctorSummary.textContent = '';
+  try {
+    const report = await window.flasherApi.checkEnvironment();
+    doctorBody.innerHTML = '';
+    for (const tool of report.tools) {
+      const item = document.createElement('div');
+      item.className = 'doctor-item';
+      item.innerHTML = `
+        <div>
+          <div class="doctor-item-name">${tool.name}</div>
+          <div class="doctor-item-path">${tool.path}</div>
+        </div>
+        <span class="doctor-badge ${tool.ok ? 'ok' : 'fail'}">${tool.ok ? `✔ ${tool.detail}` : '✘ 不可用'}</span>
+      `;
+      doctorBody.appendChild(item);
+    }
+    doctorSummary.textContent = `检测完成：${report.readyCount} / ${report.totalCount} 项烧录引擎已就绪`;
+  } catch (err) {
+    doctorBody.innerHTML = `<div class="log-line error">检测失败: ${err.message}</div>`;
+  }
+}
 
 // 切换模式
 function switchMode(mode) {
@@ -124,11 +261,30 @@ function switchMode(mode) {
   probeGroup.classList.toggle('hidden', !cfg.showProbe);
   baudGroup.classList.toggle('hidden', !cfg.showBaud);
 
-  // STM32 高级参数：仅 stm32 模式显示，且按模式显示对应子项
-  const isStm32 = mode === 'stm32-swd' || mode === 'stm32-isp';
-  advancedGroup.classList.toggle('hidden', !isStm32);
-  baseAddressGroup.classList.toggle('hidden', mode !== 'stm32-swd');
+  // STM32 / ESP 高级参数：按模式显示对应子项
+  const showAdvanced = mode === 'stm32-swd' || mode === 'stm32-isp' || mode === 'esp';
+  advancedGroup.classList.toggle('hidden', !showAdvanced);
+  baseAddressGroup.classList.toggle('hidden', mode !== 'stm32-swd' && mode !== 'esp');
   ispOptionsGroup.classList.toggle('hidden', mode !== 'stm32-isp');
+  baseAddressInput.placeholder = mode === 'esp'
+    ? '默认 0x0 (App 单镜像常用 0x10000)'
+    : '留空则使用 Flash 起始地址 (如 0x08000000)';
+
+  // 附加选择框 (WCH 传输层 / AVR 编程器)
+  if (cfg.extras) {
+    extraSelectGroup.classList.remove('hidden');
+    extraSelectLabel.textContent = cfg.extraLabel;
+    extraSelect.innerHTML = '';
+    cfg.extras.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.text;
+      extraSelect.appendChild(opt);
+    });
+  } else {
+    extraSelectGroup.classList.add('hidden');
+    extraSelect.innerHTML = '';
+  }
 
   // C51 高级参数：仅 c51 模式显示
   if (c51AdvancedGroup) c51AdvancedGroup.classList.toggle('hidden', mode !== 'c51');
@@ -145,6 +301,23 @@ function switchMode(mode) {
 
   if (cfg.showBaud && cfg.defaultBaud) {
     baudSelect.value = cfg.defaultBaud;
+  }
+
+  // 恢复该模式上次保存的参数
+  const remembered = savedConfig.modeSettings?.[mode];
+  if (remembered) {
+    if (remembered.chipFamily && [...chipFamilySelect.options].some(o => o.value === remembered.chipFamily)) {
+      chipFamilySelect.value = remembered.chipFamily;
+    }
+    if (remembered.baud && cfg.showBaud && [...baudSelect.options].some(o => o.value === remembered.baud)) {
+      baudSelect.value = remembered.baud;
+    }
+    if (remembered.extra && cfg.extras && [...extraSelect.options].some(o => o.value === remembered.extra)) {
+      extraSelect.value = remembered.extra;
+    }
+    if (remembered.baseAddress && baseAddressInput) {
+      baseAddressInput.value = remembered.baseAddress;
+    }
   }
 
   // 扫描对应外设
@@ -221,6 +394,7 @@ function setFirmwareFile(filePath) {
   selectedFileInfo.textContent = filePath;
   selectedFileInfo.title = filePath;
   appendLog(`已装载固件文件: ${filePath}`, 'info');
+  persistCurrentModeState({ addRecentFile: filePath });
 }
 
 // 选择/清除 EEPROM 数据文件（STC 可与固件同时烧录，对应 stcgal 第二个位置参数）
@@ -335,12 +509,45 @@ async function handleStartFlash() {
     config.swapRtsDtr = swapRtsDtrCheck.checked;
     config.resetActiveHigh = resetActiveHighCheck.checked;
     config.boot0ActiveLow = boot0ActiveLowCheck.checked;
+  } else if (currentMode === 'esp') {
+    if (!portSelect.value) {
+      alert('未检测到有效串口，请先插入 USB 串口模块！');
+      return;
+    }
+    config.chip = chipFamilySelect.value;
+    config.port = portSelect.value;
+    config.baud = parseInt(baudSelect.value, 10) || 460800;
+    config.address = baseAddressInput.value.trim() || '0x0';
+  } else if (currentMode === 'wch') {
+    const transport = extraSelect.value || 'usb';
+    config.transport = transport;
+    if (transport === 'serial') {
+      if (!portSelect.value) {
+        alert('WCH 串口 ISP 模式需要选择串口（COM口）！');
+        return;
+      }
+      config.port = portSelect.value;
+      config.baud = baudSelect.value || '115200';
+    }
+  } else if (currentMode === 'avr') {
+    const programmer = extraSelect.value || 'arduino';
+    config.part = chipFamilySelect.value;
+    config.programmer = programmer;
+    if (programmer !== 'usbasp') {
+      if (!portSelect.value) {
+        alert('当前 AVR 编程器需要选择串口（COM口）！');
+        return;
+      }
+      config.port = portSelect.value;
+      config.baud = parseInt(baudSelect.value, 10) || 115200;
+    }
   }
 
   updateProgress(0, '正在初始化烧录任务...');
   setFlashingState(true);
 
   try {
+    persistCurrentModeState();
     await window.flasherApi.startFlash(config);
   } catch (err) {
     statusDot.className = 'status-dot error';
@@ -373,6 +580,22 @@ function init() {
   // 刷新按钮
   refreshPortsBtn.addEventListener('click', scanPorts);
   refreshProbesBtn.addEventListener('click', scanProbes);
+
+  // 动态切换 WCH 串口/USB 或 AVR 编程器串口显隐
+  extraSelect.addEventListener('change', () => {
+    if (currentMode === 'wch') {
+      const isSerial = extraSelect.value === 'serial';
+      portGroup.classList.toggle('hidden', !isSerial);
+      baudGroup.classList.toggle('hidden', !isSerial);
+      if (isSerial) scanPorts();
+    } else if (currentMode === 'avr') {
+      const needPort = extraSelect.value !== 'usbasp';
+      portGroup.classList.toggle('hidden', !needPort);
+      baudGroup.classList.toggle('hidden', !needPort);
+      if (extraSelect.value === 'wiring') baudSelect.value = '115200';
+      if (needPort) scanPorts();
+    }
+  });
 
   // C51 高级参数：EEPROM 选择与清除
   if (selectEepromBtn) selectEepromBtn.addEventListener('click', pickEepromFile);
@@ -438,8 +661,60 @@ function init() {
     updateProgress(percent, detail);
   });
 
-  // 默认启动模式为 C51
-  switchMode('c51');
+  // 自定义标题栏控制
+  const winMinBtn = document.getElementById('winMinBtn');
+  const winMaxBtn = document.getElementById('winMaxBtn');
+  const winCloseBtn = document.getElementById('winCloseBtn');
+  const winMaxIcon = document.getElementById('winMaxIcon');
+
+  if (winMinBtn && window.flasherApi.windowMinimize) {
+    winMinBtn.addEventListener('click', () => window.flasherApi.windowMinimize());
+    winMaxBtn.addEventListener('click', () => window.flasherApi.windowToggleMaximize());
+    winCloseBtn.addEventListener('click', () => window.flasherApi.windowClose());
+
+    window.flasherApi.onWindowMaximized?.((isMax) => {
+      document.body.classList.toggle('is-maximized', isMax);
+      winMaxBtn.title = isMax ? '向下还原' : '最大化';
+      if (winMaxIcon) {
+        winMaxIcon.innerHTML = isMax
+          ? '<path d="M3.2 3.2V1.8A.6.6 0 0 1 3.8 1.2h6.4a.6.6 0 0 1 .6.6v6.4a.6.6 0 0 1-.6.6H8.8M1.8 3.6h6.4a.6.6 0 0 1 .6.6v6.4a.6.6 0 0 1-.6.6H1.8a.6.6 0 0 1-.6-.6V4.2a.6.6 0 0 1 .6-.6Z" fill="none" stroke="currentColor" stroke-width="1.15"/>'
+          : '<rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/>';
+      }
+    });
+  }
+
+  // 默认启动模式：先加载持久化配置再切换
+  if (window.flasherApi.loadConfig) {
+    window.flasherApi.loadConfig().then((cfg) => {
+      if (cfg) {
+        savedConfig = cfg;
+        renderRecentFiles(cfg.recentFiles);
+        if (cfg.recentFiles?.[0]) {
+          selectedFilePath = cfg.recentFiles[0];
+          selectedFileInfo.textContent = selectedFilePath;
+          selectedFileInfo.title = selectedFilePath;
+        }
+      }
+      const startMode = MODE_CONFIGS[savedConfig.lastMode] ? savedConfig.lastMode : 'c51';
+      switchMode(startMode);
+    }).catch(() => switchMode('c51'));
+  } else {
+    switchMode('c51');
+  }
+
+  recentFilesSelect?.addEventListener('change', () => {
+    if (recentFilesSelect.value) {
+      setFirmwareFile(recentFilesSelect.value);
+    }
+  });
+  chipFamilySelect.addEventListener('change', () => persistCurrentModeState());
+  baudSelect.addEventListener('change', () => persistCurrentModeState());
+  openDoctorBtn?.addEventListener('click', runDoctorModal);
+  recheckDoctorBtn?.addEventListener('click', runDoctorModal);
+  closeDoctorBtn?.addEventListener('click', () => doctorModal?.classList.add('hidden'));
+  doctorModal?.addEventListener('click', (e) => {
+    if (e.target === doctorModal) doctorModal.classList.add('hidden');
+  });
 }
 
 document.addEventListener('DOMContentLoaded', init);

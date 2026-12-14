@@ -1,6 +1,37 @@
 import { spawn } from 'node:child_process';
 import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
 
+/**
+ * 构造 stm32loader 命令行参数（纯函数，便于单测与 CLI/MCP 预演）。
+ */
+export function buildIspArgs({
+  port,
+  baud = 115200,
+  family = 'F1',
+  filePath,
+  swapRtsDtr = false,
+  resetActiveHigh = false,
+  boot0ActiveLow = false,
+  baseAddress = '',
+}) {
+  const args = [
+    '-m', 'stm32loader',
+    '-p', port,
+    '-b', String(baud),
+    '-e',
+    '-w',
+    '-v',
+    '-f', family || 'F1',
+  ];
+  if (swapRtsDtr) args.push('-s');
+  if (resetActiveHigh) args.push('-R');
+  if (boot0ActiveLow) args.push('-B');
+  const isHex = /\.hex$/i.test(filePath || '');
+  if (baseAddress && !isHex) args.push('-a', baseAddress);
+  args.push(filePath);
+  return args;
+}
+
 export class Stm32IspFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -28,28 +59,16 @@ export class Stm32IspFlasher extends BaseFlasher {
     this.log(`固件文件: ${filePath}`);
     this.log('【安全提醒】请确认：① 串口模块电平跳线帽已调至 3.3V；② BOOT0 接高电平(1)，BOOT1 接低电平(0) 并按过复位键。', 'warn');
 
-    const args = [
-      '-m', 'stm32loader',
-      '-p', port,
-      '-b', String(baud),
-      '-e', // 擦除
-      '-w', // 写入
-      '-v', // 校验
-      '-f', family || 'F1',
-    ];
-
-    // 串口控制信号极性选项（适配不同 USB-TTL 模块的 RTS/DTR 接线）
-    if (swapRtsDtr) args.push('-s');
-    if (resetActiveHigh) args.push('-R');
-    if (boot0ActiveLow) args.push('-B');
-
-    // .bin 无地址信息，用 -a 指定加载基址；.hex 自带偏移，stm32loader 会自行读取。
-    const isHex = /\.hex$/i.test(filePath);
-    if (baseAddress && !isHex) {
-      args.push('-a', baseAddress);
-    }
-
-    args.push(filePath);
+    const args = buildIspArgs({
+      port,
+      baud,
+      family,
+      filePath,
+      swapRtsDtr,
+      resetActiveHigh,
+      boot0ActiveLow,
+      baseAddress,
+    });
 
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {

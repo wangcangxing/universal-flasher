@@ -10,19 +10,27 @@ let mainWindow = null;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1040,
-    height: 760,
-    minWidth: 880,
-    minHeight: 640,
+    width: 1060,
+    height: 780,
+    minWidth: 900,
+    minHeight: 660,
+    frame: false,
     title: 'Universal MCU Flasher - 多合一单片机烧录器',
     autoHideMenuBar: true,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#080c16',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: false,
     },
+  });
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window-maximized', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window-maximized', false);
   });
 
   registerIpcHandlers(mainWindow);

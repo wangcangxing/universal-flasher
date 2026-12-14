@@ -2,6 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
+tools/bin/
 *.log
 .vscode/
 .DS_Store

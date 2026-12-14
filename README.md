@@ -10,6 +10,9 @@
   - **STC 8051 全系列**：支持 STC89C51/52RC、STC12、STC15、STC8 等全系列芯片，具备自动冷启动捕获、两阶段波特率握手（低波特率握手→自动测晶振→切高速传输）与平滑进度条显示；可配置握手波特率、IRC 目标频率（STC15+），并随固件一并烧录 EEPROM。
   - **STM32 (SWD 模式)**：通过标准 CMSIS-DAP、DAPLink、ST-Link 等硬件探针高速烧录。内置通用 `cortex_m` 目标可适配多数 Cortex-M 芯片；带内置目标的型号（如 `stm32f103rc`、`stm32f412xe/xg`、`stm32f429xi`）可直接使用，其他型号可通过 CMSIS Pack 支持（详见下文「SWD 目标芯片说明」）。
   - **STM32 (串口 ISP 模式)**：无需任何硬件仿真器，仅通过一根 USB 转串口线即可完成 STM32 的擦除、写入与数据校验。
+  - **ESP32 / ESP8266 全系列**：基于乐鑫官方 `esptool`，支持自动复位进下载模式、默认 `0x0` 及自定义基址烧录与 MD5/Hash 校验。
+  - **沁恒 CH32 / CH5xx**：基于 `wchisp`，支持原生 USB ISP 直连烧录与串口 ISP 烧录（115200 / 1M / 2M）。
+  - **AVR / Arduino**：基于 `avrdude`，支持 Arduino UNO/Nano (`arduino`)、Mega 2560 (`wiring`)、USBasp 硬件编程器等。
 - **现代化科技感交互**：
   - 串口免编译自动扫描（基于系统底层 WMI，零 C++ 原生模块编译依赖，开箱即用）；
   - 支持 `.hex` 和 `.bin` 固件文件**直接拖拽**进入窗口；
@@ -73,8 +76,11 @@
 | **STC 8051 驱动** | [stcgal](https://github.com/grigorig/stcgal) | Python | **MIT** |
 | **STM32 SWD 驱动** | [pyOCD](https://github.com/pyocd/pyOCD) | Python | **Apache-2.0** |
 | **STM32 串口 ISP 驱动** | [stm32loader](https://github.com/florisla/stm32loader) | Python | **GPL-3.0** |
+| **ESP32 / ESP8266 驱动** | [esptool](https://github.com/espressif/esptool) | Python | **GPL-2.0-or-later** |
+| **沁恒 CH32 / CH5xx 驱动** | [wchisp](https://github.com/ch32-rs/wchisp) | Rust | **GPL-2.0** |
+| **AVR / Arduino 驱动** | [avrdude](https://github.com/avrdudes/avrdude) | C | **GPL-2.0-or-later** |
 
-> ⚠️ **stm32loader 许可证提示**：`stm32loader` 采用 **GPL-3.0**（强 Copyleft）。若把它**打包/捆绑**进本产品一起分发，整个衍生作品可能需要按 GPL-3.0 开源，与本项目 MIT 许可冲突。建议：**以外部进程方式调用**用户自行安装的 `stm32loader`（保持其独立分发、不随本产品捆绑），或将 GPL 部分**单独分发**并遵守 GPL-3.0 的源码提供与许可要求。不要在本仓库内直接复制/修改其源码后按 MIT 发布。
+> ⚠️ **GPL 许可证提示**：`stm32loader`（GPL-3.0）、`esptool` / `wchisp` / `avrdude`（GPL-2.0）均为 Copyleft 许可。本项目通过**外部子进程调用**方式解耦运行，不直接静态链接其源码；若对外打包分发，请将 GPL 工具独立放置并遵守对应 GPL 源码提供要求（`tools/bin/` 已被 `.gitignore` 排除，不入源码库）。可通过 `FLASHER_WCHISP` / `FLASHER_AVRDUDE` 环境变量指定本地可执行文件路径。
 
 ---
 
@@ -120,3 +126,53 @@ npm start
 ```
 
 该变量由主进程的 `findPython()` 读取；须指向一个**已安装所需 Python 包**（`pyocd`、`stcgal`、`stm32loader`）的解释器。测试脚本中的 pyOCD 目标核对默认使用 `D:\Python312\python.exe`，可通过 `FLASHER_PYTHON` 覆盖。
+
+---
+
+## 🤖 CLI 与 MCP 接口（供 Codex / AI Agent / 脚本调用）
+
+本项目将底层烧录注册表解耦为独立端口，**除了桌面 GUI 外，还提供标准 CLI 与零依赖 stdio MCP Server**：
+
+### 1. CLI 命令行接口
+```powershell
+# 源码运行
+node src/cli/flasher-cli.js list-modes --json
+node src/cli/flasher-cli.js scan-ports --json
+node src/cli/flasher-cli.js flash --mode esp --port COM4 --file app.bin --target esp32s3 --address 0x10000 --dry-run --json
+
+# 或使用打包产物内置免 Node 入口
+.\dist\Universal-MCU-Flasher-win32-x64\flasher-cli.cmd list-modes --json
+```
+
+### 2. MCP Server（接入 Codex / Claude Code / Antigravity）
+暴露工具：`list_flasher_modes`、`scan_serial_ports`、`scan_swd_probes`、`flash_firmware`（支持 `dryRun: true` 预演）。
+
+**Codex (`~/.codex/config.toml`) 配置示例：**
+```toml
+[mcp_servers.universal_mcu_flasher]
+command = "D:\\program\\universal-flasher\\dist\\Universal-MCU-Flasher-win32-x64\\flasher-mcp.cmd"
+```
+
+**标准 JSON (`mcpServers`) 配置示例：**
+```json
+{
+  "mcpServers": {
+    "universal-mcu-flasher": {
+      "command": "node",
+      "args": ["D:\\program\\universal-flasher\\src\\mcp\\mcp-server.js"]
+    }
+  }
+}
+```
+
+---
+
+## 📦 打包为 Windows 可执行程序 (.exe)
+
+```powershell
+npm run pack:exe
+```
+产物输出至 `dist/Universal-MCU-Flasher-win32-x64/`：
+- `Universal-MCU-Flasher.exe`：独立桌面端烧录器
+- `flasher-cli.cmd`：免 Node 环境 CLI 入口
+- `flasher-mcp.cmd`：免 Node 环境 MCP Server 入口

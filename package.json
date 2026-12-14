@@ -5,9 +5,16 @@
   "description": "Multi-in-one MCU Flasher desktop application supporting STC 8051 and STM32.",
   "type": "module",
   "main": "src/main/main.js",
+  "bin": {
+    "universal-flasher": "./src/cli/flasher-cli.js",
+    "universal-flasher-mcp": "./src/mcp/mcp-server.js"
+  },
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "cli": "node src/cli/flasher-cli.js",
+    "mcp": "node src/mcp/mcp-server.js",
+    "pack:exe": "node tools/pack-exe.mjs"
   },
   "keywords": [
     "mcu",

@@ -1,11 +1,18 @@
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 // 旧版硬编码路径：仅作为所有自动探测均失败后的最后兜底候选
 const LEGACY_PYTHON_PATH = 'D:\\Python312\\python.exe';
-// 真正能烧录的解释器必须同时具备这三个模块；只「能跑」的解释器（如 PATH 上的 msys python）不够
-const REQUIRED_MODULES = 'import stcgal, pyocd, stm32loader';
+// 真正能烧录的解释器必须同时具备这些模块；只「能跑」的解释器（如 PATH 上的 msys python）不够
+const REQUIRED_MODULES = 'import stcgal, pyocd, stm32loader, esptool';
+const CORE_MODULES = 'import stcgal, pyocd, stm32loader';
 
 function canRun(cmd) {
   try {
@@ -20,9 +27,9 @@ function canRun(cmd) {
   }
 }
 
-function hasFlashModules(cmd) {
+function hasFlashModules(cmd, modules = REQUIRED_MODULES) {
   try {
-    execFileSync(cmd, ['-c', REQUIRED_MODULES], {
+    execFileSync(cmd, ['-c', modules], {
       windowsHide: true,
       stdio: 'ignore',
       timeout: 10000,
@@ -31,6 +38,26 @@ function hasFlashModules(cmd) {
   } catch {
     return false;
   }
+}
+
+/**
+ * 解析随工程附带或系统 PATH 上的独立二进制工具（如 wchisp / avrdude）。
+ * 顺序：环境变量覆盖 -> 项目 tools/bin/<relPath> -> 系统 PATH 命令名。
+ * @param {string} envVar 覆盖环境变量名
+ * @param {string} bundledRelPath 相对于工程根目录的路径
+ * @param {string} fallbackCmd PATH 上的命令名
+ * @returns {string}
+ */
+export function findBinary(envVar, bundledRelPath, fallbackCmd) {
+  const override = envVar && process.env[envVar];
+  if (override && fs.existsSync(override)) {
+    return override;
+  }
+  const bundled = path.join(PROJECT_ROOT, bundledRelPath);
+  if (fs.existsSync(bundled)) {
+    return bundled;
+  }
+  return fallbackCmd;
 }
 
 /**
@@ -74,12 +101,18 @@ export function findPython() {
   }
   candidates.push('python', 'python3', LEGACY_PYTHON_PATH);
 
-  // 3. 先找装齐依赖的；同时记下第一个「能跑」的作为兜底
+  // 3. 先找装齐全部依赖的；其次找装齐核心三件套的；同时记下第一个「能跑」的作为兜底
   let firstRunnable = null;
+  let coreRunnable = null;
   for (const cmd of candidates) {
     if (!canRun(cmd)) continue;
     if (!firstRunnable) firstRunnable = cmd;
-    if (hasFlashModules(cmd)) return cmd;
+    if (hasFlashModules(cmd, REQUIRED_MODULES)) return cmd;
+    if (!coreRunnable && hasFlashModules(cmd, CORE_MODULES)) coreRunnable = cmd;
+  }
+  if (coreRunnable) {
+    console.warn(`[base-flasher] Python (${coreRunnable}) 缺少 esptool，ESP32 烧录前请 pip install esptool。`);
+    return coreRunnable;
   }
 
   if (firstRunnable) {

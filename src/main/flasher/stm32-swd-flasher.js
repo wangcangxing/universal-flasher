@@ -1,6 +1,17 @@
 import { spawn } from 'node:child_process';
 import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
 
+/**
+ * 构造 pyOCD 命令行参数（纯函数，便于单测与 CLI/MCP 预演）。
+ */
+export function buildSwdArgs({ target = 'cortex_m', probeId = '', baseAddress = '', filePath }) {
+  const args = ['-m', 'pyocd', 'flash', '-t', target || 'cortex_m'];
+  if (probeId) args.push('-u', probeId);
+  if (baseAddress) args.push('-a', baseAddress);
+  args.push(filePath);
+  return args;
+}
+
 export class Stm32SwdFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -17,21 +28,7 @@ export class Stm32SwdFlasher extends BaseFlasher {
     this.log(`SWD 探针: ${probeId || '自动检测默认探针'}`);
     this.log(`固件文件: ${filePath}`);
 
-    const args = [
-      '-m', 'pyocd',
-      'flash',
-      '-t', target,
-    ];
-
-    if (probeId) {
-      args.push('-u', probeId);
-    }
-    // .bin 文件不带地址信息，需要 -a 指定加载基址（如 0x08000000）；
-    // .hex 自带地址偏移，无需 baseAddress。UI 传入可选基址时统一加上。
-    if (baseAddress) {
-      args.push('-a', baseAddress);
-    }
-    args.push(filePath);
+    const args = buildSwdArgs({ target, probeId, baseAddress, filePath });
 
     return new Promise((resolve, reject) => {
       this.childProcess = spawn(this.pythonPath, args, {

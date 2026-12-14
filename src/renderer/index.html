@@ -7,21 +7,43 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div class="app-container">
-    <!-- 头部导航 -->
-    <header class="app-header">
-      <div class="logo-area">
-        <div class="logo-badge">⚡</div>
-        <div>
-          <h1>Universal MCU Flasher</h1>
-          <p class="subtitle">通用多合一单片机烧录控制台 (C51 / STM32)</p>
-        </div>
+  <!-- 自定义无边框窗口标题栏 -->
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-left">
+      <div class="titlebar-icon">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+        </svg>
       </div>
+      <span class="titlebar-title">Universal MCU Flasher</span>
+      <span class="titlebar-badge">多合一烧录控制台</span>
+      <span class="titlebar-version">v0.1.0</span>
+    </div>
+
+    <div class="titlebar-right">
+      <button class="titlebar-doctor-btn" id="openDoctorBtn" title="检查 Python 与 6 大烧录引擎状态">
+        <span>🩺</span> 环境体检
+      </button>
       <div class="header-status">
         <span class="status-dot ready"></span>
         <span id="headerStatusText">系统就绪</span>
       </div>
-    </header>
+      <div class="window-controls">
+        <button class="win-btn" id="winMinBtn" title="最小化" aria-label="最小化">
+          <svg width="11" height="11" viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" rx="0.6" fill="currentColor"/></svg>
+        </button>
+        <button class="win-btn" id="winMaxBtn" title="最大化" aria-label="最大化">
+          <svg id="winMaxIcon" width="11" height="11" viewBox="0 0 12 12"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button class="win-btn win-close" id="winCloseBtn" title="关闭" aria-label="关闭">
+          <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2L10 10M10 2L2 10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-shell">
+  <div class="app-container">
 
     <!-- 芯片与烧录模式选择标签卡 -->
     <section class="mode-tabs">
@@ -33,6 +55,15 @@
       </button>
       <button class="tab-btn" data-mode="stm32-isp">
         <span class="icon">🧵</span> STM32 (串口 ISP)
+      </button>
+      <button class="tab-btn" data-mode="esp">
+        <span class="icon">📡</span> ESP32 / ESP8266
+      </button>
+      <button class="tab-btn" data-mode="wch">
+        <span class="icon">🦀</span> 沁恒 CH32 / CH5xx
+      </button>
+      <button class="tab-btn" data-mode="avr">
+        <span class="icon">♾️</span> AVR / Arduino
       </button>
     </section>
 
@@ -79,7 +110,16 @@
             <option value="9600">9600 (长线/抗干扰)</option>
             <option value="230400">230400 (高速)</option>
             <option value="460800">460800 (极速)</option>
+            <option value="921600">921600 (ESP 高速)</option>
+            <option value="1000000">1000000 (1M, WCH 串口)</option>
+            <option value="2000000">2000000 (2M, WCH 串口)</option>
           </select>
+        </div>
+
+        <!-- 附加模式/编程器选择 (WCH 传输层 / AVR 编程器) -->
+        <div class="form-group hidden" id="extraSelectGroup">
+          <label for="extraSelect" id="extraSelectLabel">传输方式 / 编程器</label>
+          <select id="extraSelect" class="form-select"></select>
         </div>
 
         <!-- 芯片具体型号 / 协议族 -->
@@ -158,6 +198,12 @@
         </div>
       </div>
 
+      <!-- 最近固件快捷选择 -->
+      <div class="recent-files-bar hidden" id="recentFilesBar">
+        <label for="recentFilesSelect">🕘 最近固件：</label>
+        <select id="recentFilesSelect" class="form-select recent-select"></select>
+      </div>
+
       <!-- 进度条与状态展示 -->
       <div class="progress-section">
         <div class="progress-header">
@@ -195,6 +241,24 @@
         </div>
       </div>
     </main>
+  </div>
+  </div>
+
+  <!-- 环境体检模态框 -->
+  <div class="modal-backdrop hidden" id="doctorModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🩺 本机烧录环境体检 (Doctor)</h3>
+        <button class="modal-close-btn" id="closeDoctorBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body" id="doctorBody">
+        <div class="doctor-loading">正在探测本机 Python 与各芯片烧录引擎...</div>
+      </div>
+      <div class="modal-footer">
+        <span class="doctor-summary" id="doctorSummary"></span>
+        <button class="btn-secondary" id="recheckDoctorBtn">🔄 重新检测</button>
+      </div>
+    </div>
   </div>
 
   <script src="js/app.js"></script>

@@ -3,6 +3,9 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 contextBridge.exposeInMainWorld('flasherApi', {
   scanPorts: () => ipcRenderer.invoke('scan-ports'),
   scanSwdProbes: () => ipcRenderer.invoke('scan-swd-probes'),
+  checkEnvironment: () => ipcRenderer.invoke('check-environment'),
+  loadConfig: () => ipcRenderer.invoke('load-config'),
+  saveConfig: (patch) => ipcRenderer.invoke('save-config', patch),
   selectFirmwareFile: () => ipcRenderer.invoke('select-firmware-file'),
   selectEepromFile: () => ipcRenderer.invoke('select-eeprom-file'),
   startFlash: (config) => ipcRenderer.invoke('start-flash', config),
@@ -27,5 +30,14 @@ contextBridge.exposeInMainWorld('flasherApi', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('flasher-progress', handler);
     return () => ipcRenderer.removeListener('flasher-progress', handler);
+  },
+
+  windowMinimize: () => ipcRenderer.invoke('window-minimize'),
+  windowToggleMaximize: () => ipcRenderer.invoke('window-toggle-maximize'),
+  windowClose: () => ipcRenderer.invoke('window-close'),
+  onWindowMaximized: (callback) => {
+    const handler = (_event, isMaximized) => callback(isMaximized);
+    ipcRenderer.on('window-maximized', handler);
+    return () => ipcRenderer.removeListener('window-maximized', handler);
   },
 });
