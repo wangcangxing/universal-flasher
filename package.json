@@ -28,7 +28,7 @@
     "stcgal"
   ],
   "author": "",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "devDependencies": {
     "electron": "44.7.2"
   }

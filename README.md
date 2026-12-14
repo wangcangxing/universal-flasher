@@ -80,7 +80,7 @@
 | **沁恒 CH32 / CH5xx 驱动** | [wchisp](https://github.com/ch32-rs/wchisp) | Rust | **GPL-2.0** |
 | **AVR / Arduino 驱动** | [avrdude](https://github.com/avrdudes/avrdude) | C | **GPL-2.0-or-later** |
 
-> ⚠️ **GPL 许可证提示**：`stm32loader`（GPL-3.0）、`esptool` / `wchisp` / `avrdude`（GPL-2.0）均为 Copyleft 许可。本项目通过**外部子进程调用**方式解耦运行，不直接静态链接其源码；若对外打包分发，请将 GPL 工具独立放置并遵守对应 GPL 源码提供要求（`tools/bin/` 已被 `.gitignore` 排除，不入源码库）。可通过 `FLASHER_WCHISP` / `FLASHER_AVRDUDE` 环境变量指定本地可执行文件路径。
+> ⚠️ **许可证说明**：本项目自身代码采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（仅限非商业/个人研究用途）。底层调用的 `stm32loader`（GPL-3.0）、`esptool` / `wchisp` / `avrdude`（GPL-2.0）均为外部独立子进程工具，本仓库不捆绑其源码或二进制（`tools/bin/` 与 `dist/` 已被 `.gitignore` 排除）；若需另行打包分发，请勿将 GPL 工具与非商用许可产物静态捆绑在一起，应保持外部独立分发并遵守各自 GPL 条款。可通过 `FLASHER_WCHISP` / `FLASHER_AVRDUDE` 环境变量指定本地可执行文件路径。
 
 ---
 
