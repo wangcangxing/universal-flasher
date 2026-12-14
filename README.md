@@ -75,12 +75,12 @@
 | **桌面客户端外壳** | [Electron](https://github.com/electron/electron) | JS/C++ | MIT |
 | **STC 8051 驱动** | [stcgal](https://github.com/grigorig/stcgal) | Python | **MIT** |
 | **STM32 SWD 驱动** | [pyOCD](https://github.com/pyocd/pyOCD) | Python | **Apache-2.0** |
-| **STM32 串口 ISP 驱动** | [stm32loader](https://github.com/florisla/stm32loader) | Python | **GPL-3.0** |
-| **ESP32 / ESP8266 驱动** | [esptool](https://github.com/espressif/esptool) | Python | **GPL-2.0-or-later** |
-| **沁恒 CH32 / CH5xx 驱动** | [wchisp](https://github.com/ch32-rs/wchisp) | Rust | **GPL-2.0** |
-| **AVR / Arduino 驱动** | [avrdude](https://github.com/avrdudes/avrdude) | C | **GPL-2.0-or-later** |
+| **STM32 串口 ISP 驱动** | 内置清洁室实现 (`stm32_isp.py`, 基于 ST AN3155) | Python | **PolyForm-Noncommercial-1.0.0** |
+| **ESP32 / ESP8266 驱动** | [esptool](https://github.com/espressif/esptool) | Python | **GPL-2.0-or-later**（外部可选子进程） |
+| **沁恒 CH32 / CH5xx 驱动** | 内置清洁室实现 (`wch_isp.py`, 基于 WCH ISP 协议) | Python | **PolyForm-Noncommercial-1.0.0** |
+| **AVR / Arduino 驱动** | 内置清洁室实现 (`avr_stk500.py`, 基于 Microchip AVR061) | Python | **PolyForm-Noncommercial-1.0.0** |
 
-> ⚠️ **许可证说明**：本项目自身代码采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（仅限非商业/个人研究用途）。底层调用的 `stm32loader`（GPL-3.0）、`esptool` / `wchisp` / `avrdude`（GPL-2.0）均为外部独立子进程工具，本仓库不捆绑其源码或二进制（`tools/bin/` 与 `dist/` 已被 `.gitignore` 排除）；若需另行打包分发，请勿将 GPL 工具与非商用许可产物静态捆绑在一起，应保持外部独立分发并遵守各自 GPL 条款。可通过 `FLASHER_WCHISP` / `FLASHER_AVRDUDE` 环境变量指定本地可执行文件路径。
+> ⚠️ **许可证说明**：本项目自身代码及内置三大自研协议引擎采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（仅限非商业/个人研究用途）。`stcgal` (MIT) 与 `pyocd` (Apache-2.0) 为宽松许可；仅 `esptool`（GPL-2.0-or-later）保持为外部独立子进程调用，本仓库及打包产物均**不捆绑**任何 GPL 二进制或源码。
 
 ---
 
@@ -176,3 +176,22 @@ npm run pack:exe
 - `Universal-MCU-Flasher.exe`：独立桌面端烧录器
 - `flasher-cli.cmd`：免 Node 环境 CLI 入口
 - `flasher-mcp.cmd`：免 Node 环境 MCP Server 入口
+
+---
+
+## 🙏 致谢与推荐外部烧录工具 (Acknowledgments & Recommended Tools)
+
+### 推荐外部烧录工具
+- **[esptool](https://github.com/espressif/esptool)**（乐鑫官方开源工具，GPL-2.0-or-later）：
+  - 本项目在 **ESP32 / ESP8266** 模式下通过外部子进程无缝调用用户本机安装的 `esptool`，强烈推荐乐鑫芯片开发者使用以下官方命令单独安装：
+    ```bash
+    pip install esptool
+    ```
+  - 安装后，本软件的 GUI、CLI、MCP Server 与 Fixpoint 联动接口均会自动探测并支持 ESP32 全系芯片（含 `esp32` / `esp32s3` / `esp32c3` / `esp32c6` / `esp8266`）的高速烧录与校验。
+
+### 开源致谢
+感谢以下优秀开源项目、协议文档与社区贡献者提供的灵感与技术底座：
+- **[stcgal](https://github.com/grigorig/stcgal)**（MIT）：简洁可靠的 STC 8051 开源烧录引擎；
+- **[pyOCD](https://github.com/pyocd/pyOCD)**（Apache-2.0）：强大的 ARM Cortex-M SWD/JTAG 调试与烧录生态；
+- **[Electron](https://github.com/electron/electron)**（MIT）与 **[pyserial](https://github.com/pyserial/pyserial) / [intelhex](https://github.com/python-intelhex/intelhex) / [pyusb](https://github.com/pyusb/pyusb)**（BSD）：为跨平台桌面外壳与底层通信提供了坚实基础；
+- **公开协议规范与社区先驱**：感谢 STMicroelectronics **AN3155**、Microchip **AVR061 (STK500)**、WCH ISP 公开帧协议，以及 **[wchisp](https://github.com/ch32-rs/wchisp)**、**[avrdude](https://github.com/avrdudes/avrdude)**、**[stm32loader](https://github.com/florisla/stm32loader)** 等开源项目对嵌入式社区的长期贡献。

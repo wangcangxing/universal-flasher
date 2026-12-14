@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher, getSpawnEnv } from './base-flasher.js';
+import path from 'node:path';
+import { BaseFlasher, ENGINES_DIR, getSpawnEnv } from './base-flasher.js';
+
+export const STM32_ISP_SCRIPT = path.join(ENGINES_DIR, 'stm32_isp.py');
 
 /**
- * 构造 stm32loader 命令行参数（纯函数，便于单测与 CLI/MCP 预演）。
+ * 构造自研 STM32 AN3155 串口 ISP 命令行参数（纯函数，便于单测与 CLI/MCP 预演）。
  */
 export function buildIspArgs({
   port,
@@ -15,13 +18,11 @@ export function buildIspArgs({
   baseAddress = '',
 }) {
   const args = [
-    '-m', 'stm32loader',
+    STM32_ISP_SCRIPT,
     '-p', port,
     '-b', String(baud),
     '-e',
-    '-w',
     '-v',
-    '-f', family || 'F1',
   ];
   if (swapRtsDtr) args.push('-s');
   if (resetActiveHigh) args.push('-R');
@@ -53,7 +54,7 @@ export class Stm32IspFlasher extends BaseFlasher {
     }
 
     this.isCancelled = false;
-    this.status('正在启动 STM32 串口 ISP 引擎 (stm32loader)...');
+    this.status('正在启动 STM32 AN3155 串口 ISP 引擎...');
     this.progress(0, '准备就绪');
     this.log(`目标芯片: STM32 (串口 ISP) | 系列: ${family} | 串口: ${port} | 波特率: ${baud}`);
     this.log(`固件文件: ${filePath}`);

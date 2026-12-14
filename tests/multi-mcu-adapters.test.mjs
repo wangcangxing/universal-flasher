@@ -1,10 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { findBinary } from '../src/main/flasher/base-flasher.js';
 import { buildEspArgs, parseEspProgress } from '../src/main/flasher/esp-flasher.js';
-import { buildWchArgs, parseWchProgress } from '../src/main/flasher/wch-flasher.js';
-import { buildAvrArgs, parseAvrProgress } from '../src/main/flasher/avr-flasher.js';
+import { buildWchArgs, parseWchProgress, WCH_ISP_SCRIPT } from '../src/main/flasher/wch-flasher.js';
+import { buildAvrArgs, parseAvrProgress, AVR_STK500_SCRIPT } from '../src/main/flasher/avr-flasher.js';
+import { buildIspArgs, STM32_ISP_SCRIPT } from '../src/main/flasher/stm32-isp-flasher.js';
+
+test('清洁室自研 Python 引擎脚本均存在', () => {
+  assert.equal(fs.existsSync(STM32_ISP_SCRIPT), true);
+  assert.equal(fs.existsSync(WCH_ISP_SCRIPT), true);
+  assert.equal(fs.existsSync(AVR_STK500_SCRIPT), true);
+});
+
+test('buildIspArgs: 构造内置 STM32 AN3155 参数', () => {
+  const args = buildIspArgs({
+    port: 'COM3',
+    baud: 115200,
+    filePath: 'D:\\fw\\app.bin',
+    baseAddress: '0x08000000',
+  });
+  assert.deepEqual(args, [
+    STM32_ISP_SCRIPT,
+    '-p', 'COM3',
+    '-b', '115200',
+    '-e', '-v',
+    '-a', '0x08000000',
+    'D:\\fw\\app.bin',
+  ]);
+});
 
 test('buildEspArgs: 构造 esptool v5 write-flash 参数与默认复位策略', () => {
   const args = buildEspArgs({
@@ -33,10 +56,10 @@ test('parseEspProgress: 仅匹配 Writing at 行并映射进度', () => {
   assert.equal(parseEspProgress('Connecting........'), null);
 });
 
-test('buildWchArgs: USB 模式与串口波特率映射', () => {
+test('buildWchArgs: USB 模式与串口波特率映射 (内置 wch_isp.py)', () => {
   assert.deepEqual(
     buildWchArgs({ transport: 'usb', filePath: 'D:\\fw\\ch32.hex' }),
-    ['-u', 'flash', 'D:\\fw\\ch32.hex']
+    [WCH_ISP_SCRIPT, '-u', 'flash', 'D:\\fw\\ch32.hex']
   );
   assert.deepEqual(
     buildWchArgs({
@@ -46,7 +69,7 @@ test('buildWchArgs: USB 模式与串口波特率映射', () => {
       noVerify: true,
       filePath: 'D:\\fw\\ch32.bin',
     }),
-    ['-s', '-p', 'COM6', '-b', 'Baud1m', 'flash', '--no-verify', 'D:\\fw\\ch32.bin']
+    [WCH_ISP_SCRIPT, '-s', '-p', 'COM6', '-b', 'Baud1m', 'flash', '--no-verify', 'D:\\fw\\ch32.bin']
   );
 });
 
@@ -61,7 +84,7 @@ test('parseWchProgress: 识别擦除与写入阶段', () => {
   });
 });
 
-test('buildAvrArgs: 串口编程器带 -P/-b，USBasp 不带 -P', () => {
+test('buildAvrArgs: 串口编程器带 -P/-b，USBasp 不带 -P (内置 avr_stk500.py)', () => {
   assert.deepEqual(
     buildAvrArgs({
       part: 'm328p',
@@ -70,7 +93,7 @@ test('buildAvrArgs: 串口编程器带 -P/-b，USBasp 不带 -P', () => {
       baud: 115200,
       filePath: 'D:\\fw\\blink.hex',
     }),
-    ['-p', 'm328p', '-c', 'arduino', '-P', 'COM5', '-b', '115200', '-U', 'flash:w:D:\\fw\\blink.hex:a']
+    [AVR_STK500_SCRIPT, '-p', 'm328p', '-c', 'arduino', '-P', 'COM5', '-b', '115200', 'D:\\fw\\blink.hex']
   );
   assert.deepEqual(
     buildAvrArgs({
@@ -80,7 +103,7 @@ test('buildAvrArgs: 串口编程器带 -P/-b，USBasp 不带 -P', () => {
       baud: 115200,
       filePath: 'D:\\fw\\blink.hex',
     }),
-    ['-p', 'm328p', '-c', 'usbasp', '-U', 'flash:w:D:\\fw\\blink.hex:a']
+    [AVR_STK500_SCRIPT, '-p', 'm328p', '-c', 'usbasp', 'D:\\fw\\blink.hex']
   );
 });
 
@@ -93,11 +116,4 @@ test('parseAvrProgress: 区分 Writing 与 Reading 校验阶段', () => {
     parseAvrProgress('Reading | #########################                          | 50% 0.21s'),
     { phase: 'verify', rawPercent: 50, mapped: 87 }
   );
-});
-
-test('findBinary: 自动解析随工程下载的 wchisp 与 avrdude 二进制', () => {
-  const wchPath = findBinary('FLASHER_WCHISP', 'tools/bin/wchisp/wchisp.exe', 'wchisp');
-  const avrPath = findBinary('FLASHER_AVRDUDE', 'tools/bin/avrdude/avrdude.exe', 'avrdude');
-  assert.equal(fs.existsSync(wchPath), true);
-  assert.equal(fs.existsSync(avrPath), true);
 });

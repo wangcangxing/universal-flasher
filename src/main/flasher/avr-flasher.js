@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher, findBinary, getSpawnEnv } from './base-flasher.js';
+import path from 'node:path';
+import { BaseFlasher, ENGINES_DIR, getSpawnEnv } from './base-flasher.js';
+
+export const AVR_STK500_SCRIPT = path.join(ENGINES_DIR, 'avr_stk500.py');
 
 const SERIAL_PROGRAMMERS = new Set(['arduino', 'wiring', 'urclock', 'stk500v1', 'stk500v2', 'avr109', 'jtag2updi', 'serialupdi']);
 
@@ -16,6 +19,7 @@ export function buildAvrArgs({
   filePath,
 }) {
   const args = [
+    AVR_STK500_SCRIPT,
     '-p', part || 'm328p',
     '-c', programmer || 'arduino',
   ];
@@ -23,8 +27,7 @@ export function buildAvrArgs({
     args.push('-P', port);
     if (baud) args.push('-b', String(baud));
   }
-  // 使用 :a 自动检测 Intel HEX / ELF / Raw Binary 格式
-  args.push('-U', `flash:w:${filePath}:a`);
+  args.push(filePath);
   return args;
 }
 
@@ -50,12 +53,11 @@ export function parseAvrProgress(line) {
 }
 
 /**
- * AVR / Arduino 烧录适配器（底层复用 avrdude，GPL-2.0-or-later 子进程解耦调用）。
+ * AVR / Arduino 烧录适配器（默认使用内置清洁室自研 STK500v1 引擎）。
  */
 export class AvrFlasher extends BaseFlasher {
   constructor() {
     super();
-    this.avrdudePath = findBinary('FLASHER_AVRDUDE', 'tools/bin/avrdude/avrdude.exe', 'avrdude');
   }
 
   async flash({
@@ -79,7 +81,7 @@ export class AvrFlasher extends BaseFlasher {
     const args = buildAvrArgs({ part, programmer, port, baud, filePath });
 
     return new Promise((resolve, reject) => {
-      this.childProcess = spawn(this.avrdudePath, args, {
+      this.childProcess = spawn(this.pythonPath, args, {
         windowsHide: true,
         env: getSpawnEnv(),
       });

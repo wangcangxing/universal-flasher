@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process';
-import { BaseFlasher, findBinary, getSpawnEnv } from './base-flasher.js';
+import path from 'node:path';
+import { BaseFlasher, ENGINES_DIR, getSpawnEnv } from './base-flasher.js';
+
+export const WCH_ISP_SCRIPT = path.join(ENGINES_DIR, 'wch_isp.py');
 
 const WCH_BAUD_MAP = {
   '115200': 'Baud115200',
@@ -23,7 +26,7 @@ export function buildWchArgs({
   noReset = false,
   filePath,
 }) {
-  const args = [];
+  const args = [WCH_ISP_SCRIPT];
   if (transport === 'serial') {
     args.push('-s', '-p', port, '-b', WCH_BAUD_MAP[String(baud)] || 'Baud115200');
   } else {
@@ -64,12 +67,11 @@ export function parseWchProgress(line) {
 }
 
 /**
- * 沁恒 CH32 / CH5xx 烧录适配器（底层复用 wchisp，GPL-2.0 子进程解耦调用）。
+ * 沁恒 CH32 / CH5xx 烧录适配器（默认使用内置清洁室自研 WCH ISP 引擎）。
  */
 export class WchFlasher extends BaseFlasher {
   constructor() {
     super();
-    this.wchispPath = findBinary('FLASHER_WCHISP', 'tools/bin/wchisp/wchisp.exe', 'wchisp');
   }
 
   async flash({
@@ -97,7 +99,7 @@ export class WchFlasher extends BaseFlasher {
     const args = buildWchArgs({ transport, port, baud, noVerify, noReset, filePath });
 
     return new Promise((resolve, reject) => {
-      this.childProcess = spawn(this.wchispPath, args, {
+      this.childProcess = spawn(this.pythonPath, args, {
         windowsHide: true,
         env: getSpawnEnv(),
       });

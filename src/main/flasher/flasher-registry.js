@@ -32,28 +32,28 @@ export const MODES_META = [
   {
     mode: 'stm32-isp',
     name: 'STM32 (串口 ISP)',
-    engine: 'stm32loader (GPL-3.0)',
+    engine: '内置 AN3155 (PolyForm-Noncommercial)',
     requiredParams: ['port', 'filePath'],
     optionalParams: ['baud', 'family', 'swapRtsDtr', 'resetActiveHigh', 'boot0ActiveLow'],
   },
   {
     mode: 'esp',
     name: 'ESP32 / ESP8266',
-    engine: 'esptool (GPL-2.0-or-later)',
+    engine: 'esptool (外部 GPL-2.0-or-later)',
     requiredParams: ['port', 'filePath'],
     optionalParams: ['chip', 'baud', 'address', 'before', 'after'],
   },
   {
     mode: 'wch',
     name: '沁恒 CH32 / CH5xx',
-    engine: 'wchisp (GPL-2.0)',
+    engine: '内置 WCH ISP (PolyForm-Noncommercial)',
     requiredParams: ['filePath'],
     optionalParams: ['transport', 'port', 'baud', 'noVerify', 'noReset'],
   },
   {
     mode: 'avr',
     name: 'AVR / Arduino',
-    engine: 'avrdude (GPL-2.0-or-later)',
+    engine: '内置 STK500v1 (PolyForm-Noncommercial)',
     requiredParams: ['filePath'],
     optionalParams: ['part', 'programmer', 'port', 'baud'],
   },
@@ -100,7 +100,7 @@ export function previewFlashCommand(config) {
       throw new Error('wch 串口模式需要提供 port');
     }
     if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.wchispPath, args: buildWchArgs(params) };
+    return { executable: flasher.pythonPath, args: buildWchArgs(params) };
   }
   if (mode === 'avr') {
     const programmer = params.programmer || 'arduino';
@@ -108,7 +108,7 @@ export function previewFlashCommand(config) {
       throw new Error(`avr (${programmer}) 模式需要提供 port`);
     }
     if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.avrdudePath, args: buildAvrArgs(params) };
+    return { executable: flasher.pythonPath, args: buildAvrArgs(params) };
   }
   throw new Error(`未知模式: ${mode}`);
 }

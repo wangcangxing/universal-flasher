@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..');
+export const ENGINES_DIR = path.join(__dirname, '..', 'engines');
 
 // 旧版硬编码路径：仅作为所有自动探测均失败后的最后兜底候选
 const LEGACY_PYTHON_PATH = 'D:\\Python312\\python.exe';
-// 真正能烧录的解释器必须同时具备这些模块；只「能跑」的解释器（如 PATH 上的 msys python）不够
-const REQUIRED_MODULES = 'import stcgal, pyocd, stm32loader, esptool';
-const CORE_MODULES = 'import stcgal, pyocd, stm32loader';
+// 核心运行依赖：stcgal(MIT), pyocd(Apache-2.0), pyserial/intelhex(BSD), esptool(外部可选)
+const REQUIRED_MODULES = 'import stcgal, pyocd, serial, intelhex, esptool';
+const CORE_MODULES = 'import stcgal, pyocd, serial, intelhex';
 
 function canRun(cmd) {
   try {

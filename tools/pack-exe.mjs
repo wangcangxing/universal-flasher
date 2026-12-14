@@ -33,16 +33,11 @@ await rename(oldExe, newExe);
 const defaultAsar = path.join(OUT_DIR, 'resources', 'default_app.asar');
 await rm(defaultAsar, { force: true });
 
-// 3. 复制应用源码、依赖工具与清单
+// 3. 复制应用源码与清单（不捆绑任何 GPL 第三方二进制，内置自研纯脚本引擎）
 await mkdir(APP_DIR, { recursive: true });
 await cp(path.join(ROOT, 'src'), path.join(APP_DIR, 'src'), { recursive: true });
 await cp(path.join(ROOT, 'README.md'), path.join(APP_DIR, 'README.md'));
-
-const toolsBin = path.join(ROOT, 'tools', 'bin');
-if (fs.existsSync(toolsBin)) {
-  await mkdir(path.join(APP_DIR, 'tools'), { recursive: true });
-  await cp(toolsBin, path.join(APP_DIR, 'tools', 'bin'), { recursive: true });
-}
+await cp(path.join(ROOT, 'LICENSE'), path.join(APP_DIR, 'LICENSE'));
 
 const pkg = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
 delete pkg.devDependencies;
