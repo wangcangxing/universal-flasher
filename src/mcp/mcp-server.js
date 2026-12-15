@@ -5,9 +5,12 @@
  *
  * 约定：stdout 仅用于 JSON-RPC 协议帧，诊断信息一律输出到 stderr。
  */
+import fs from 'node:fs';
 import readline from 'node:readline';
 import { getSerialPorts, getSwdProbes } from '../main/serial-scanner.js';
-import { MODES_META, createFlasher, previewFlashCommand } from '../main/flasher/flasher-registry.js';
+import { MODES_META, createFlasher, previewFlashCommand, previewInfoCommand, previewEraseCommand } from '../main/flasher/flasher-registry.js';
+import { runBatchRecipe } from '../main/flasher/batch-flasher.js';
+import { inspectFirmwareFile } from '../main/flasher/firmware-parser.js';
 import { checkEnvironment } from '../main/env-doctor.js';
 
 const SERVER_INFO = {
@@ -16,6 +19,21 @@ const SERVER_INFO = {
 };
 
 const PROTOCOL_VERSION = '2024-11-05';
+
+const CONNECTION_PROPERTIES = {
+  mode: {
+    type: 'string',
+    enum: ['c51', 'stm32-swd', 'stm32-isp', 'esp', 'wch', 'avr'],
+    description: '烧录模式',
+  },
+  port: { type: 'string', description: '串口名称（如 COM3），串口模式必填' },
+  baud: { type: 'number', description: '通信波特率（如 115200 / 460800）' },
+  target: { type: 'string', description: '芯片型号/协议/系列（如 stm32f103rc / esp32s3 / m328p / stc15 / F1）' },
+  transport: { type: 'string', enum: ['usb', 'serial'], description: 'WCH 传输层（usb 或 serial）' },
+  programmer: { type: 'string', description: 'AVR 编程器协议（arduino / wiring / usbasp | stk500v1）' },
+  probeId: { type: 'string', description: 'SWD 探针 ID（可选）' },
+  dryRun: { type: 'boolean', description: '若为 true，仅预演并校验参数与命令，不实际操作硬件' },
+};
 
 const TOOLS = [
   {
@@ -76,6 +94,50 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'probe_chip_info',
+    description: '探测目标芯片信息、设备签名或 Flash ID。可设置 dryRun=true 仅预演命令行而不触碰硬件。',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: CONNECTION_PROPERTIES,
+    },
+  },
+  {
+    name: 'erase_flash',
+    description: '擦除目标单片机 Flash 存储器。可设置 dryRun=true 仅预演命令行而不触碰硬件。',
+    inputSchema: {
+      type: 'object',
+      required: ['mode'],
+      properties: CONNECTION_PROPERTIES,
+    },
+  },
+  {
+    name: 'run_flash_recipe',
+    description: '按配方执行多步批量烧录，并在每步烧录前校验固件 SHA-256 摘要。支持 dryRun=true 预演所有步骤。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        recipe: {
+          type: 'object',
+          description: '配方对象 { name, stopOnError?, steps: [{ label?, mode, filePath, expectedSha256?, port?, baud?, target?, address? }] }',
+        },
+        recipePath: { type: 'string', description: '配方 JSON 文件路径（未直接传 recipe 对象时使用）' },
+        dryRun: { type: 'boolean', description: '若为 true，仅校验 SHA-256 并预演每步底层命令，不触碰硬件' },
+      },
+    },
+  },
+  {
+    name: 'inspect_firmware',
+    description: '解析 .hex / .bin 固件文件的格式、有效代码字节数、地址范围、Intel HEX 校验和与 SHA-256 摘要。',
+    inputSchema: {
+      type: 'object',
+      required: ['filePath'],
+      properties: {
+        filePath: { type: 'string', description: '待检查的 .hex 或 .bin 固件文件路径' },
+      },
+    },
+  },
 ];
 
 function sendMessage(msg) {
@@ -118,7 +180,8 @@ async function handleToolCall(name, args = {}) {
     };
   }
 
-  if (name === 'flash_firmware') {
+  if (name === 'flash_firmware' || name === 'probe_chip_info' || name === 'erase_flash') {
+    const action = name === 'probe_chip_info' ? 'info' : name === 'erase_flash' ? 'erase' : 'flash';
     const config = {
       ...args,
       protocol: args.target,
@@ -128,19 +191,51 @@ async function handleToolCall(name, args = {}) {
       baseAddress: args.address,
     };
 
+    const previewers = {
+      flash: previewFlashCommand,
+      info: previewInfoCommand,
+      erase: previewEraseCommand,
+    };
+
     if (args.dryRun) {
-      const preview = previewFlashCommand(config);
+      const preview = previewers[action](config);
       return {
-        content: [{ type: 'text', text: JSON.stringify({ dryRun: true, mode: args.mode, ...preview }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify({ dryRun: true, action, mode: args.mode, ...preview }, null, 2) }],
       };
     }
 
     const flasher = createFlasher(args.mode);
     const logs = [];
     flasher.on('log', (entry) => logs.push(entry));
-    const result = await flasher.flash(config);
+    const result = action === 'info'
+      ? await flasher.probeInfo(config)
+      : action === 'erase'
+        ? await flasher.erase(config)
+        : await flasher.flash(config);
     return {
-      content: [{ type: 'text', text: JSON.stringify({ ...result, logs }, null, 2) }],
+      content: [{ type: 'text', text: JSON.stringify({ ...result, action, logs }, null, 2) }],
+    };
+  }
+
+  if (name === 'run_flash_recipe') {
+    const recipeObj = args.recipe || (args.recipePath ? JSON.parse(fs.readFileSync(args.recipePath, 'utf8')) : null);
+    if (!recipeObj) {
+      throw new Error('需要提供 recipe 对象或 recipePath 文件路径');
+    }
+    const logs = [];
+    const summary = await runBatchRecipe(recipeObj, {
+      dryRun: Boolean(args.dryRun),
+      onLog: (entry) => logs.push(entry),
+    });
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ ...summary, logs }, null, 2) }],
+    };
+  }
+
+  if (name === 'inspect_firmware') {
+    const report = inspectFirmwareFile(args.filePath);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(report, null, 2) }],
     };
   }
 

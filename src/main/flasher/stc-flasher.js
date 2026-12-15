@@ -34,6 +34,18 @@ export function buildStcArgs({
   return args;
 }
 
+export function buildStcInfoArgs({ port, baud = 115200, protocol = 'auto', handshake }) {
+  const args = ['-m', 'stcgal', '-P', protocol || 'auto', '-p', port, '-b', String(baud)];
+  if (handshake) args.push('-l', String(handshake));
+  return args;
+}
+
+export function buildStcEraseArgs({ port, baud = 115200, protocol = 'auto', handshake }) {
+  const args = ['-m', 'stcgal', '-e', '-P', protocol || 'auto', '-p', port, '-b', String(baud)];
+  if (handshake) args.push('-l', String(handshake));
+  return args;
+}
+
 export class StcFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -170,6 +182,28 @@ export class StcFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ port, baud = 115200, protocol = 'auto', handshake } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildStcInfoArgs({ port, baud, protocol, handshake }), {
+      startStatus: '⏳ 等待 STC 单片机冷启动以读取芯片信息...',
+      startLog: `正在探测 STC 芯片信息 | 串口: ${port} | 协议: ${protocol}`,
+      successStatus: 'STC 芯片信息读取完成',
+      successLog: '✓ STC 芯片信息读取成功',
+      errorPrefix: 'STC 芯片信息读取失败',
+    });
+  }
+
+  async erase({ port, baud = 115200, protocol = 'auto', handshake } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildStcEraseArgs({ port, baud, protocol, handshake }), {
+      startStatus: '⏳ 等待 STC 单片机冷启动以擦除 Flash...',
+      startLog: `正在擦除 STC Flash | 串口: ${port} | 协议: ${protocol}`,
+      successStatus: 'STC Flash 擦除完成',
+      successLog: '✓ STC Flash 擦除成功',
+      errorPrefix: 'STC Flash 擦除失败',
     });
   }
 }

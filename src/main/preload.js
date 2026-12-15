@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('flasherApi', {
   selectFirmwareFile: () => ipcRenderer.invoke('select-firmware-file'),
   selectEepromFile: () => ipcRenderer.invoke('select-eeprom-file'),
   startFlash: (config) => ipcRenderer.invoke('start-flash', config),
+  probeChipInfo: (config) => ipcRenderer.invoke('probe-chip-info', config),
+  eraseFlash: (config) => ipcRenderer.invoke('erase-flash', config),
   cancelFlash: () => ipcRenderer.invoke('cancel-flash'),
 
   // File.path 在 Electron 32 已移除；使用 webUtils.getPathForFile 安全取回拖放文件路径

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -209,9 +209,85 @@ export class BaseFlasher extends EventEmitter {
   }
 
   /**
+   * 共用子进程执行器（用于 probeInfo / erase 等非烧录命令，避免各适配器重复 spawn 逻辑）。
+   * @param {string[]} args
+   * @param {object} opts
+   * @returns {Promise<{ success: boolean, cancelled?: boolean, output: string }>}
+   */
+  runCommand(args, {
+    startStatus = '正在执行操作...',
+    startLog = '',
+    successStatus = '操作完成',
+    successLog = '操作成功完成',
+    errorPrefix = '命令执行失败',
+    onLine = null,
+  } = {}) {
+    this.isCancelled = false;
+    this.status(startStatus);
+    this.progress(10, startStatus);
+    if (startLog) this.log(startLog);
+
+    return new Promise((resolve, reject) => {
+      this.childProcess = spawn(this.pythonPath, args, {
+        windowsHide: true,
+        env: getSpawnEnv(),
+      });
+
+      let output = '';
+      const handleData = (chunk) => {
+        const text = chunk.toString('utf8');
+        output += text;
+        for (const rawLine of text.split(/\r?\n/)) {
+          const trimmed = rawLine.trim();
+          if (!trimmed) continue;
+          if (onLine) onLine(trimmed);
+          this.log(trimmed);
+        }
+      };
+
+      this.childProcess.stdout.on('data', handleData);
+      this.childProcess.stderr.on('data', handleData);
+
+      this.childProcess.on('error', (err) => {
+        if (this.isCancelled) return;
+        this.log(`${errorPrefix}: ${err.message}`, 'error');
+        this.status('操作出错');
+        reject(err);
+      });
+
+      this.childProcess.on('close', (code) => {
+        this.childProcess = null;
+        if (this.isCancelled) {
+          resolve({ success: false, cancelled: true, output });
+          return;
+        }
+        if (code === 0) {
+          this.progress(100, successStatus);
+          this.status(successStatus);
+          this.log(successLog, 'success');
+          resolve({ success: true, output });
+        } else {
+          this.status('操作失败');
+          const msg = `${errorPrefix} (退出码 ${code})`;
+          this.log(msg, 'error');
+          reject(new Error(msg));
+        }
+      });
+    });
+  }
+
+  /**
    * 子类必须实现
    */
   async flash(params) {
     throw new Error('flash() 方法必须在具体适配器中实现');
+  }
+
+  async probeInfo(params) {
+    throw new Error('probeInfo() 方法必须在具体适配器中实现');
+  }
+
+  async erase(params) {
+    throw new Error('erase() 方法必须在具体适配器中实现');
   }
 }

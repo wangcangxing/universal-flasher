@@ -53,6 +53,31 @@ test('CLI flash --dry-run --json 覆盖全部 6 种芯片模式命令行预演',
   }
 });
 
+test('CLI info 和 erase --dry-run --json 覆盖全部 6 种芯片模式', () => {
+  const cases = [
+    ['--mode', 'c51', '--port', 'COM3', '--target', 'stc15'],
+    ['--mode', 'stm32-swd', '--target', 'stm32f103rc'],
+    ['--mode', 'stm32-isp', '--port', 'COM3', '--target', 'F1'],
+    ['--mode', 'esp', '--port', 'COM4', '--target', 'esp32s3'],
+    ['--mode', 'wch', '--transport', 'usb'],
+    ['--mode', 'avr', '--port', 'COM5', '--programmer', 'arduino', '--target', 'm328p'],
+  ];
+
+  for (const action of ['info', 'erase']) {
+    for (const args of cases) {
+      const out = execFileSync(process.execPath, [CLI_PATH, action, ...args, '--dry-run', '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      const parsed = JSON.parse(out);
+      assert.equal(parsed.dryRun, true);
+      assert.equal(parsed.action, action);
+      assert.ok(parsed.executable);
+      assert.equal(Array.isArray(parsed.args), true);
+    }
+  }
+});
+
 test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async () => {
   const child = spawn(process.execPath, [MCP_PATH], {
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -96,7 +121,7 @@ test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async 
     const listRes = await rpc(2, 'tools/list');
     assert.deepEqual(
       listRes.result.tools.map((t) => t.name),
-      ['list_flasher_modes', 'check_environment', 'scan_serial_ports', 'scan_swd_probes', 'flash_firmware']
+      ['list_flasher_modes', 'check_environment', 'scan_serial_ports', 'scan_swd_probes', 'flash_firmware', 'probe_chip_info', 'erase_flash', 'run_flash_recipe', 'inspect_firmware']
     );
 
     const callModes = await rpc(3, 'tools/call', { name: 'list_flasher_modes', arguments: {} });
@@ -118,8 +143,38 @@ test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async 
     assert.equal(dryParsed.dryRun, true);
     assert.ok(dryParsed.args.includes('write-flash'));
 
-    const callErr = await rpc(5, 'tools/call', { name: 'unknown_tool', arguments: {} });
+    const callProbeDry = await rpc(5, 'tools/call', {
+      name: 'probe_chip_info',
+      arguments: { mode: 'stm32-swd', target: 'stm32f103rc', dryRun: true },
+    });
+    const probeParsed = JSON.parse(callProbeDry.result.content[0].text);
+    assert.equal(probeParsed.dryRun, true);
+    assert.equal(probeParsed.action, 'info');
+    assert.ok(probeParsed.args.includes('cmd'));
+
+    const callEraseDry = await rpc(6, 'tools/call', {
+      name: 'erase_flash',
+      arguments: { mode: 'esp', port: 'COM4', target: 'esp32', dryRun: true },
+    });
+    const eraseParsed = JSON.parse(callEraseDry.result.content[0].text);
+    assert.equal(eraseParsed.dryRun, true);
+    assert.equal(eraseParsed.action, 'erase');
+    assert.ok(eraseParsed.args.includes('erase-flash'));
+
+    const callErr = await rpc(7, 'tools/call', { name: 'unknown_tool', arguments: {} });
     assert.equal(callErr.result.isError, true);
+
+    const callRecipeErr = await rpc(8, 'tools/call', {
+      name: 'run_flash_recipe',
+      arguments: {
+        recipe: { name: 'mcp-dry', steps: [{ mode: 'stm32-swd', filePath: 'D:\\nonexistent-fw.bin' }] },
+        dryRun: true,
+      },
+    });
+    const recipeParsed = JSON.parse(callRecipeErr.result.content[0].text);
+    assert.equal(recipeParsed.dryRun, true);
+    assert.equal(recipeParsed.ok, false);
+    assert.match(recipeParsed.results[0].error, /不存在/);
   } finally {
     child.kill();
   }

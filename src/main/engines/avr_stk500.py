@@ -19,6 +19,7 @@ CRC_EOP = 0x20
 CMND_STK_GET_SYNC = 0x30
 CMND_STK_ENTER_PROGMODE = 0x50
 CMND_STK_LEAVE_PROGMODE = 0x51
+CMND_STK_CHIP_ERASE = 0x52
 CMND_STK_LOAD_ADDRESS = 0x55
 CMND_STK_PROG_PAGE = 0x64
 CMND_STK_READ_PAGE = 0x74
@@ -96,6 +97,9 @@ class Stk500Client:
     def leave_progmode(self):
         self._cmd(bytes([CMND_STK_LEAVE_PROGMODE]))
 
+    def chip_erase(self):
+        self._cmd(bytes([CMND_STK_CHIP_ERASE]))
+
     def load_address(self, byte_addr: int):
         self._cmd(bytes([CMND_STK_LOAD_ADDRESS]) + encode_word_address(byte_addr))
 
@@ -116,19 +120,25 @@ def main():
     parser.add_argument("-c", "--programmer", default="arduino")
     parser.add_argument("-P", "--port", help="Serial port")
     parser.add_argument("-b", "--baud", type=int, default=115200)
+    parser.add_argument("--info", action="store_true", help="Read device signature only")
+    parser.add_argument("--erase", action="store_true", help="Chip erase only")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
 
     if args.programmer == "usbasp":
         raise RuntimeError("USBasp hardware programmer requires external avrdude; select arduino/stk500v1 for built-in STK500v1 engine.")
-    if not args.port or not args.file:
-        parser.error("--port and firmware file are required")
+    if not args.port:
+        parser.error("--port is required")
+    if not args.info and not args.erase and not args.file:
+        parser.error("firmware file is required unless --info or --erase is specified")
 
     part_info = AVR_PARTS.get(args.part, AVR_PARTS["m328p"])
     page_size = part_info["page_size"]
-    fw = load_avr_flash(args.file)
-    if len(fw) == 0:
-        raise RuntimeError("Firmware file is empty")
+    fw = b""
+    if not args.info and not args.erase:
+        fw = load_avr_flash(args.file)
+        if len(fw) == 0:
+            raise RuntimeError("Firmware file is empty")
 
     client = Stk500Client(args.port, args.baud)
     try:
@@ -136,7 +146,18 @@ def main():
         client.sync()
         sig = client.read_signature()
         print(f"Device signature = 0x{sig.hex()}", flush=True)
+        print(f"Part: {part_info['name']}", flush=True)
+
+        if args.info:
+            return
+
         client.enter_progmode()
+        if args.erase:
+            print("Erasing flash memory...", flush=True)
+            client.chip_erase()
+            client.leave_progmode()
+            print("Erase done", flush=True)
+            return
 
         total = len(fw)
         for offset in range(0, total, page_size):

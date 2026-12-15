@@ -33,6 +33,22 @@ export function buildIspArgs({
   return args;
 }
 
+function buildIspCommonArgs({ port, baud = 115200, swapRtsDtr = false, resetActiveHigh = false, boot0ActiveLow = false }) {
+  const args = [STM32_ISP_SCRIPT, '-p', port, '-b', String(baud)];
+  if (swapRtsDtr) args.push('-s');
+  if (resetActiveHigh) args.push('-R');
+  if (boot0ActiveLow) args.push('-B');
+  return args;
+}
+
+export function buildIspInfoArgs(opts) {
+  return [...buildIspCommonArgs(opts), '--info'];
+}
+
+export function buildIspEraseArgs(opts) {
+  return [...buildIspCommonArgs(opts), '--erase-only'];
+}
+
 export class Stm32IspFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -166,6 +182,28 @@ export class Stm32IspFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ port, baud = 115200, swapRtsDtr = false, resetActiveHigh = false, boot0ActiveLow = false } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildIspInfoArgs({ port, baud, swapRtsDtr, resetActiveHigh, boot0ActiveLow }), {
+      startStatus: '正在通过串口 ISP 读取 STM32 芯片信息...',
+      startLog: `探测 STM32 ISP 芯片信息 | 串口: ${port} | 波特率: ${baud}`,
+      successStatus: 'STM32 ISP 芯片信息读取完成',
+      successLog: '✓ STM32 ISP 芯片信息读取成功',
+      errorPrefix: 'STM32 ISP 探测失败',
+    });
+  }
+
+  async erase({ port, baud = 115200, swapRtsDtr = false, resetActiveHigh = false, boot0ActiveLow = false } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildIspEraseArgs({ port, baud, swapRtsDtr, resetActiveHigh, boot0ActiveLow }), {
+      startStatus: '正在通过串口 ISP 执行整片擦除...',
+      startLog: `擦除 STM32 ISP Flash | 串口: ${port} | 波特率: ${baud}`,
+      successStatus: 'STM32 ISP Flash 擦除完成',
+      successLog: '✓ STM32 ISP 整片擦除成功',
+      errorPrefix: 'STM32 ISP 擦除失败',
     });
   }
 }

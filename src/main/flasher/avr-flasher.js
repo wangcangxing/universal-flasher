@@ -31,6 +31,23 @@ export function buildAvrArgs({
   return args;
 }
 
+function buildAvrCommonArgs({ part = 'm328p', programmer = 'arduino', port, baud = 115200 }) {
+  const args = [AVR_STK500_SCRIPT, '-p', part || 'm328p', '-c', programmer || 'arduino'];
+  if (SERIAL_PROGRAMMERS.has(programmer) && port) {
+    args.push('-P', port);
+    if (baud) args.push('-b', String(baud));
+  }
+  return args;
+}
+
+export function buildAvrInfoArgs(opts = {}) {
+  return [...buildAvrCommonArgs(opts), '--info'];
+}
+
+export function buildAvrEraseArgs(opts = {}) {
+  return [...buildAvrCommonArgs(opts), '--erase'];
+}
+
 /**
  * 解析 avrdude 进度条输出（纯函数，便于单测）。
  * 典型行：`Writing | ################################################## | 100% 0.85s`
@@ -125,7 +142,7 @@ export class AvrFlasher extends BaseFlasher {
 
       this.childProcess.on('error', (err) => {
         if (this.isCancelled) return;
-        this.log(`avrdude 启动失败 (${this.avrdudePath}): ${err.message}`, 'error');
+        this.log(`avrdude 启动失败 (${this.pythonPath}): ${err.message}`, 'error');
         this.status('烧录出错');
         reject(err);
       });
@@ -148,6 +165,32 @@ export class AvrFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ part = 'm328p', programmer = 'arduino', port, baud = 115200 } = {}) {
+    if (SERIAL_PROGRAMMERS.has(programmer) && !port) {
+      throw new Error(`编程器 ${programmer} 需要选择串口（COM口）！`);
+    }
+    return this.runCommand(buildAvrInfoArgs({ part, programmer, port, baud }), {
+      startStatus: '正在读取 AVR 设备签名...',
+      startLog: `探测 AVR 芯片签名 | 型号: ${part} | 编程器: ${programmer}`,
+      successStatus: 'AVR 芯片信息读取完成',
+      successLog: '✓ AVR 设备签名读取成功',
+      errorPrefix: 'AVR 探测失败',
+    });
+  }
+
+  async erase({ part = 'm328p', programmer = 'arduino', port, baud = 115200 } = {}) {
+    if (SERIAL_PROGRAMMERS.has(programmer) && !port) {
+      throw new Error(`编程器 ${programmer} 需要选择串口（COM口）！`);
+    }
+    return this.runCommand(buildAvrEraseArgs({ part, programmer, port, baud }), {
+      startStatus: '正在擦除 AVR Flash...',
+      startLog: `擦除 AVR Flash | 型号: ${part} | 编程器: ${programmer}`,
+      successStatus: 'AVR Flash 擦除完成',
+      successLog: '✓ AVR Flash 擦除成功',
+      errorPrefix: 'AVR 擦除失败',
     });
   }
 }

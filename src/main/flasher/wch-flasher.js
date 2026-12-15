@@ -39,6 +39,26 @@ export function buildWchArgs({
   return args;
 }
 
+function buildWchTransportArgs({ transport = 'usb', port, baud = 'Baud115200' }) {
+  const args = [WCH_ISP_SCRIPT];
+  if (transport === 'serial') {
+    args.push('-s', '-p', port, '-b', WCH_BAUD_MAP[String(baud)] || 'Baud115200');
+  } else {
+    args.push('-u');
+  }
+  return args;
+}
+
+export function buildWchInfoArgs(opts = {}) {
+  return [...buildWchTransportArgs(opts), 'info'];
+}
+
+export function buildWchEraseArgs({ transport = 'usb', port, baud = 'Baud115200', noReset = false } = {}) {
+  const args = [...buildWchTransportArgs({ transport, port, baud }), 'erase'];
+  if (noReset) args.push('--no-reset');
+  return args;
+}
+
 /**
  * 解析 wchisp 输出阶段与进度（纯函数，便于单测）。
  * @param {string} line
@@ -133,7 +153,7 @@ export class WchFlasher extends BaseFlasher {
 
       this.childProcess.on('error', (err) => {
         if (this.isCancelled) return;
-        this.log(`wchisp 启动失败 (${this.wchispPath}): ${err.message}`, 'error');
+        this.log(`wchisp 启动失败 (${this.pythonPath}): ${err.message}`, 'error');
         this.status('烧录出错');
         reject(err);
       });
@@ -156,6 +176,28 @@ export class WchFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ transport = 'usb', port, baud = 'Baud115200' } = {}) {
+    if (transport === 'serial' && !port) throw new Error('WCH 串口 ISP 模式需要选择串口（COM口）！');
+    return this.runCommand(buildWchInfoArgs({ transport, port, baud }), {
+      startStatus: '正在读取 WCH 芯片信息...',
+      startLog: `探测 WCH 芯片信息 | 传输层: ${transport === 'serial' ? `串口 (${port})` : 'USB ISP'}`,
+      successStatus: 'WCH 芯片信息读取完成',
+      successLog: '✓ WCH 芯片信息读取成功',
+      errorPrefix: 'wchisp 探测失败',
+    });
+  }
+
+  async erase({ transport = 'usb', port, baud = 'Baud115200', noReset = false } = {}) {
+    if (transport === 'serial' && !port) throw new Error('WCH 串口 ISP 模式需要选择串口（COM口）！');
+    return this.runCommand(buildWchEraseArgs({ transport, port, baud, noReset }), {
+      startStatus: '正在擦除 WCH 代码 Flash...',
+      startLog: `擦除 WCH Flash | 传输层: ${transport === 'serial' ? `串口 (${port})` : 'USB ISP'}`,
+      successStatus: 'WCH Flash 擦除完成',
+      successLog: '✓ WCH Flash 擦除成功',
+      errorPrefix: 'wchisp 擦除失败',
     });
   }
 }

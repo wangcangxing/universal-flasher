@@ -1,8 +1,30 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { findPython } from './flasher/base-flasher.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/**
+ * 解析 pyocd list -p -H 输出为探针列表（纯函数，便于单测）。
+ * @param {string} stdout
+ * @returns {Array<{ id: string, name: string, uid: string }>}
+ */
+export function parseSwdProbesOutput(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const probes = [];
+  for (const line of lines) {
+    if (line.includes('No available debug probes')) continue;
+    const parts = line.split(/\s{2,}/);
+    if (parts.length >= 2 && /^\d+$/.test(parts[0])) {
+      probes.push({
+        id: parts[0],
+        name: parts[1] || 'CMSIS-DAP / ST-Link Probe',
+        uid: parts[2] || '',
+      });
+    }
+  }
+  return probes;
+}
 
 /**
  * 扫描系统当前可用的 COM 串口（免 node-gyp 原生编译依赖，直接调用 WMI）
@@ -10,7 +32,7 @@ const execAsync = promisify(exec);
 export async function getSerialPorts() {
   const psCmd = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -eq 'Ports' } | Select-Object Name, DeviceID | ConvertTo-Json -Compress`;
   try {
-    const { stdout } = await execAsync(`powershell -NoProfile -Command "${psCmd}"`, {
+    const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', psCmd], {
       windowsHide: true,
       encoding: 'utf8',
       timeout: 5000,
@@ -56,30 +78,13 @@ export async function getSerialPorts() {
 export async function getSwdProbes() {
   const pythonPath = findPython();
   try {
-    const cmd = `"${pythonPath}" -m pyocd list -p -H`;
-    const { stdout } = await execAsync(cmd, {
+    const { stdout } = await execFileAsync(pythonPath, ['-m', 'pyocd', 'list', '-p', '-H'], {
       windowsHide: true,
       timeout: 6000,
       encoding: 'utf8',
       env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
     });
-    const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const probes = [];
-
-    for (const line of lines) {
-      if (line.includes('No available debug probes')) continue;
-      // pyocd list -p -H 以 2+ 空格分列: [0] #, [1] Probe/Board, [2] Unique ID, [3] Target
-      // 注意列顺序：uid 来自第 2 列，id（枚举序号）来自第 0 列。
-      const parts = line.split(/\s{2,}/);
-      if (parts.length >= 2) {
-        probes.push({
-          id: parts[0],
-          name: parts[1] || 'CMSIS-DAP / ST-Link Probe',
-          uid: parts[2] || '',
-        });
-      }
-    }
-    return probes;
+    return parseSwdProbesOutput(stdout);
   } catch (err) {
     console.error('Failed to list SWD probes:', err);
     return [];

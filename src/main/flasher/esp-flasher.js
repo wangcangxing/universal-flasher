@@ -27,6 +27,21 @@ export function buildEspArgs({
   return args;
 }
 
+function buildEspCommonArgs({ chip = 'auto', port, baud = 460800, before = 'default-reset', after = 'hard-reset' }) {
+  const args = ['-m', 'esptool', '--chip', chip || 'auto', '--port', port, '--baud', String(baud || 460800)];
+  if (before) args.push('--before', before);
+  if (after) args.push('--after', after);
+  return args;
+}
+
+export function buildEspInfoArgs(opts) {
+  return [...buildEspCommonArgs(opts), 'flash-id'];
+}
+
+export function buildEspEraseArgs(opts) {
+  return [...buildEspCommonArgs(opts), 'erase-flash'];
+}
+
 /**
  * 解析 esptool 实时输出中的烧录进度百分比（纯函数，便于单测）。
  * 典型行：`Writing at 0x00010000... (25 %)` 或 `Writing at 0x00014000 [==>   ] 35.0%`
@@ -155,6 +170,28 @@ export class EspFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ chip = 'auto', port, baud = 460800, before = 'default-reset', after = 'hard-reset' } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildEspInfoArgs({ chip, port, baud, before, after }), {
+      startStatus: '正在连接 ESP 芯片并读取 Flash ID...',
+      startLog: `探测 ESP 芯片信息 | 芯片: ${chip} | 串口: ${port}`,
+      successStatus: 'ESP 芯片信息读取完成',
+      successLog: '✓ ESP 芯片及 Flash ID 读取成功',
+      errorPrefix: 'esptool 探测失败',
+    });
+  }
+
+  async erase({ chip = 'auto', port, baud = 460800, before = 'default-reset', after = 'hard-reset' } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    return this.runCommand(buildEspEraseArgs({ chip, port, baud, before, after }), {
+      startStatus: '正在执行 ESP 整片 Flash 擦除...',
+      startLog: `擦除 ESP Flash | 芯片: ${chip} | 串口: ${port}`,
+      successStatus: 'ESP Flash 擦除完成',
+      successLog: '✓ ESP 整片 Flash 擦除成功',
+      errorPrefix: 'esptool 擦除失败',
     });
   }
 }

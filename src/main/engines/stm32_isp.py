@@ -166,17 +166,22 @@ def main():
     parser.add_argument("-B", "--boot0-active-low", action="store_true")
     parser.add_argument("-e", "--erase", action="store_true", default=True)
     parser.add_argument("-v", "--verify", action="store_true", default=True)
+    parser.add_argument("--info", action="store_true", help="Probe bootloader version and chip ID only")
+    parser.add_argument("--erase-only", action="store_true", help="Mass erase flash only")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
 
-    if not args.port or not args.file:
-        parser.error("--port and firmware file are required")
+    if not args.port:
+        parser.error("--port is required")
+    if not args.info and not args.erase_only and not args.file:
+        parser.error("firmware file is required unless --info or --erase-only is specified")
 
-    base_addr = int(args.address, 0)
-    segments = load_firmware_segments(args.file, base_addr)
-    total_bytes = sum(len(data) for _, data in segments)
-    if total_bytes == 0:
-        raise RuntimeError("Firmware file is empty")
+    if not args.info and not args.erase_only:
+        base_addr = int(args.address, 0)
+        segments = load_firmware_segments(args.file, base_addr)
+        total_bytes = sum(len(data) for _, data in segments)
+        if total_bytes == 0:
+            raise RuntimeError("Firmware file is empty")
 
     client = Stm32An3155Client(args.port, args.baud, args.parity)
     try:
@@ -186,6 +191,17 @@ def main():
         pid = client.get_id()
         print(f"Bootloader version: 0x{bl_ver:02X}", flush=True)
         print(f"Chip id: 0x{pid:04X}", flush=True)
+
+        if args.info:
+            cmd_hex = ", ".join(f"0x{c:02X}" for c in cmds)
+            print(f"Supported commands: {cmd_hex}", flush=True)
+            return
+
+        if args.erase_only:
+            print("Erasing flash memory...", flush=True)
+            client.mass_erase(CMD_EXT_ERASE in cmds)
+            print("Erase done", flush=True)
+            return
 
         if args.erase:
             print("Erasing flash memory...", flush=True)

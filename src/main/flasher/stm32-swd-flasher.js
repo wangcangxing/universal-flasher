@@ -12,6 +12,19 @@ export function buildSwdArgs({ target = 'cortex_m', probeId = '', baseAddress = 
   return args;
 }
 
+export function buildSwdInfoArgs({ target = 'cortex_m', probeId = '' } = {}) {
+  const args = ['-m', 'pyocd', 'cmd', '-t', target || 'cortex_m'];
+  if (probeId) args.push('-u', probeId);
+  args.push('-c', 'status');
+  return args;
+}
+
+export function buildSwdEraseArgs({ target = 'cortex_m', probeId = '' } = {}) {
+  const args = ['-m', 'pyocd', 'erase', '--mass', '-t', target || 'cortex_m'];
+  if (probeId) args.push('-u', probeId);
+  return args;
+}
+
 export class Stm32SwdFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -112,6 +125,26 @@ export class Stm32SwdFlasher extends BaseFlasher {
           reject(new Error(errorMsg));
         }
       });
+    });
+  }
+
+  async probeInfo({ target = 'cortex_m', probeId = '' } = {}) {
+    return this.runCommand(buildSwdInfoArgs({ target, probeId }), {
+      startStatus: '正在通过 SWD 探针读取目标芯片信息...',
+      startLog: `探测 SWD 目标芯片 | 目标: ${target} | 探针: ${probeId || '自动检测'}`,
+      successStatus: 'SWD 芯片信息读取完成',
+      successLog: '✓ SWD 目标信息探测完成',
+      errorPrefix: 'pyOCD 探针连接失败',
+    });
+  }
+
+  async erase({ target = 'cortex_m', probeId = '' } = {}) {
+    return this.runCommand(buildSwdEraseArgs({ target, probeId }), {
+      startStatus: '正在通过 SWD 执行整片 Flash 擦除...',
+      startLog: `擦除 SWD 目标 Flash | 目标: ${target} | 探针: ${probeId || '自动检测'}`,
+      successStatus: 'SWD Flash 擦除完成',
+      successLog: '✓ STM32 (SWD) 整片 Flash 擦除成功',
+      errorPrefix: 'pyOCD 擦除失败',
     });
   }
 }

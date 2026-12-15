@@ -32,8 +32,13 @@ const headerStatusText = document.getElementById('headerStatusText');
 const statusDot = document.querySelector('.status-dot');
 
 const startFlashBtn = document.getElementById('startFlashBtn');
+const probeInfoBtn = document.getElementById('probeInfoBtn');
+const eraseFlashBtn = document.getElementById('eraseFlashBtn');
 const cancelFlashBtn = document.getElementById('cancelFlashBtn');
 const clearLogBtn = document.getElementById('clearLogBtn');
+let lastPortSignature = null;
+let portPollTimer = null;
+let isScanningPorts = false;
 const logTerminal = document.getElementById('logTerminal');
 const autoScrollCheck = document.getElementById('autoScrollCheck');
 
@@ -227,18 +232,32 @@ async function runDoctorModal() {
     for (const tool of report.tools) {
       const item = document.createElement('div');
       item.className = 'doctor-item';
-      item.innerHTML = `
-        <div>
-          <div class="doctor-item-name">${tool.name}</div>
-          <div class="doctor-item-path">${tool.path}</div>
-        </div>
-        <span class="doctor-badge ${tool.ok ? 'ok' : 'fail'}">${tool.ok ? `✔ ${tool.detail}` : '✘ 不可用'}</span>
-      `;
+
+      const info = document.createElement('div');
+      const nameEl = document.createElement('div');
+      nameEl.className = 'doctor-item-name';
+      nameEl.textContent = tool.name || '';
+      const pathEl = document.createElement('div');
+      pathEl.className = 'doctor-item-path';
+      pathEl.textContent = tool.path || '';
+      info.appendChild(nameEl);
+      info.appendChild(pathEl);
+
+      const badge = document.createElement('span');
+      badge.className = `doctor-badge ${tool.ok ? 'ok' : 'fail'}`;
+      badge.textContent = tool.ok ? `✔ ${tool.detail || 'OK'}` : '✘ 不可用';
+
+      item.appendChild(info);
+      item.appendChild(badge);
       doctorBody.appendChild(item);
     }
     doctorSummary.textContent = `检测完成：${report.readyCount} / ${report.totalCount} 项烧录引擎已就绪`;
   } catch (err) {
-    doctorBody.innerHTML = `<div class="log-line error">检测失败: ${err.message}</div>`;
+    doctorBody.innerHTML = '';
+    const errDiv = document.createElement('div');
+    errDiv.className = 'log-line error';
+    errDiv.textContent = `检测失败: ${err.message}`;
+    doctorBody.appendChild(errDiv);
   }
 }
 
@@ -331,33 +350,76 @@ function switchMode(mode) {
   appendLog(`已切换至: ${tabBtns.length ? document.querySelector(`.tab-btn[data-mode="${mode}"]`).textContent.trim() : mode}`, 'info');
 }
 
-// 扫描串口
-async function scanPorts() {
-  portSelect.innerHTML = '<option value="">正在扫描可用 COM 端口...</option>';
+// 扫描串口（quiet=true 时用于后台热插拔轮询，仅在端口列表变化时刷新 DOM）
+function renderPortOptions(ports, preferredPort = '') {
+  portSelect.innerHTML = '';
+  if (!ports || ports.length === 0) {
+    portSelect.innerHTML = '<option value="">未检测到串口设备 (请插入 USB 转串口模块)</option>';
+    return;
+  }
+
+  ports.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.port;
+    opt.textContent = `${p.port} - ${p.name}`;
+    portSelect.appendChild(opt);
+  });
+
+  if (preferredPort && ports.some(p => p.port === preferredPort)) {
+    portSelect.value = preferredPort;
+    return;
+  }
+
+  // 优先匹配 CH340 / CP2102 / FTDI 等下载器常见特征
+  const preferred = ports.find(p => /ch340|cp210|ftdi|usb-serial|uart/i.test(p.name));
+  if (preferred) {
+    portSelect.value = preferred.port;
+  }
+}
+
+function isPortVisibleForCurrentMode() {
+  const cfg = MODE_CONFIGS[currentMode];
+  if (!cfg) return false;
+  if (currentMode === 'wch') return extraSelect.value === 'serial';
+  if (currentMode === 'avr') return extraSelect.value !== 'usbasp';
+  return Boolean(cfg.showPort);
+}
+
+async function scanPorts({ quiet = false } = {}) {
+  if (quiet && isScanningPorts) return;
+  isScanningPorts = true;
+  const previousPort = portSelect.value;
+  if (!quiet) {
+    portSelect.innerHTML = '<option value="">正在扫描可用 COM 端口...</option>';
+  }
   try {
     const ports = await window.flasherApi.scanPorts();
-    portSelect.innerHTML = '';
-
-    if (!ports || ports.length === 0) {
-      portSelect.innerHTML = '<option value="">未检测到串口设备 (请插入 USB 转串口模块)</option>';
+    const signature = (ports || []).map(p => `${p.port}:${p.name}`).join('|');
+    if (quiet && signature === lastPortSignature) {
       return;
     }
-
-    ports.forEach(p => {
-      const opt = document.createElement('option');
-      opt.value = p.port;
-      opt.textContent = `${p.port} - ${p.name}`;
-      portSelect.appendChild(opt);
-    });
-
-    // 优先匹配 CH340 / CP2102 / FTDI 等下载器常见特征
-    const preferred = ports.find(p => /ch340|cp210|ftdi|usb-serial|uart/i.test(p.name));
-    if (preferred) {
-      portSelect.value = preferred.port;
+    const hadPreviousSignature = lastPortSignature !== null;
+    lastPortSignature = signature;
+    renderPortOptions(ports, previousPort);
+    if (quiet && hadPreviousSignature) {
+      const summary = ports && ports.length > 0 ? ports.map(p => p.port).join(', ') : '无可用串口';
+      appendLog(`检测到串口热插拔变化，已自动刷新: ${summary}`, 'info');
     }
   } catch (err) {
-    portSelect.innerHTML = `<option value="">端口扫描失败: ${err.message}</option>`;
+    if (!quiet) {
+      portSelect.innerHTML = `<option value="">端口扫描失败: ${err.message}</option>`;
+    }
+  } finally {
+    isScanningPorts = false;
   }
+}
+
+function startPortHotPlugPolling() {
+  if (portPollTimer) clearInterval(portPollTimer);
+  portPollTimer = setInterval(() => {
+    if (isFlashing || document.hidden || !isPortVisibleForCurrentMode()) return;
+    scanPorts({ quiet: true });
+  }, 3000);
 }
 
 // 扫描 SWD 探针
@@ -448,24 +510,23 @@ function updateProgress(percent, text = '') {
 function setFlashingState(busy) {
   isFlashing = busy;
   startFlashBtn.disabled = busy;
+  if (probeInfoBtn) probeInfoBtn.disabled = busy;
+  if (eraseFlashBtn) eraseFlashBtn.disabled = busy;
   cancelFlashBtn.disabled = !busy;
 
   if (busy) {
     statusDot.className = 'status-dot busy';
-    headerStatusText.textContent = '烧录执行中';
+    headerStatusText.textContent = '操作执行中';
   } else {
     statusDot.className = 'status-dot ready';
     headerStatusText.textContent = '系统就绪';
   }
 }
 
-// 开始烧录
-async function handleStartFlash() {
-  if (isFlashing) return;
-
-  if (!selectedFilePath) {
+function buildActionConfig({ requireFile = true } = {}) {
+  if (requireFile && !selectedFilePath) {
     alert('请先选择待烧录的 .hex 或 .bin 固件文件！');
-    return;
+    return null;
   }
 
   const config = {
@@ -477,7 +538,7 @@ async function handleStartFlash() {
   if (currentMode === 'c51') {
     if (!portSelect.value) {
       alert('未检测到有效串口，请先插入 USB 串口模块！');
-      return;
+      return null;
     }
     config.port = portSelect.value;
     config.baud = parseInt(baudSelect.value, 10) || 115200;
@@ -501,7 +562,7 @@ async function handleStartFlash() {
   } else if (currentMode === 'stm32-isp') {
     if (!portSelect.value) {
       alert('未检测到有效串口，请先插入 USB 串口模块！');
-      return;
+      return null;
     }
     config.port = portSelect.value;
     config.baud = parseInt(baudSelect.value, 10) || 115200;
@@ -512,7 +573,7 @@ async function handleStartFlash() {
   } else if (currentMode === 'esp') {
     if (!portSelect.value) {
       alert('未检测到有效串口，请先插入 USB 串口模块！');
-      return;
+      return null;
     }
     config.chip = chipFamilySelect.value;
     config.port = portSelect.value;
@@ -524,7 +585,7 @@ async function handleStartFlash() {
     if (transport === 'serial') {
       if (!portSelect.value) {
         alert('WCH 串口 ISP 模式需要选择串口（COM口）！');
-        return;
+        return null;
       }
       config.port = portSelect.value;
       config.baud = baudSelect.value || '115200';
@@ -536,25 +597,50 @@ async function handleStartFlash() {
     if (programmer !== 'usbasp') {
       if (!portSelect.value) {
         alert('当前 AVR 编程器需要选择串口（COM口）！');
-        return;
+        return null;
       }
       config.port = portSelect.value;
       config.baud = parseInt(baudSelect.value, 10) || 115200;
     }
   }
 
-  updateProgress(0, '正在初始化烧录任务...');
+  return config;
+}
+
+async function runDeviceAction(actionName, apiFn, initMessage, failMessage) {
+  if (isFlashing) return;
+  const config = buildActionConfig({ requireFile: actionName === 'flash' });
+  if (!config) return;
+
+  updateProgress(0, initMessage);
   setFlashingState(true);
 
   try {
     persistCurrentModeState();
-    await window.flasherApi.startFlash(config);
+    await apiFn(config);
   } catch (err) {
     statusDot.className = 'status-dot error';
-    statusMessage.textContent = '烧录失败';
+    statusMessage.textContent = failMessage;
   } finally {
     setFlashingState(false);
   }
+}
+
+// 开始烧录
+async function handleStartFlash() {
+  return runDeviceAction('flash', (cfg) => window.flasherApi.startFlash(cfg), '正在初始化烧录任务...', '烧录失败');
+}
+
+// 探测芯片信息
+async function handleProbeInfo() {
+  return runDeviceAction('info', (cfg) => window.flasherApi.probeChipInfo(cfg), '正在探测芯片信息...', '探测失败');
+}
+
+// 擦除 Flash
+async function handleEraseFlash() {
+  if (isFlashing) return;
+  if (!confirm('确认要擦除目标芯片 Flash 吗？此操作将清空芯片内现有程序！')) return;
+  return runDeviceAction('erase', (cfg) => window.flasherApi.eraseFlash(cfg), '正在准备擦除 Flash...', '擦除失败');
 }
 
 // 中止烧录
@@ -640,13 +726,17 @@ function init() {
     }
   });
 
-  // 烧录控制按钮
+  // 烧录与芯片操作控制按钮
   startFlashBtn.addEventListener('click', handleStartFlash);
+  probeInfoBtn?.addEventListener('click', handleProbeInfo);
+  eraseFlashBtn?.addEventListener('click', handleEraseFlash);
   cancelFlashBtn.addEventListener('click', handleCancelFlash);
   clearLogBtn.addEventListener('click', () => {
     logTerminal.innerHTML = '';
     appendLog('日志已清空。', 'info');
   });
+
+  startPortHotPlugPolling();
 
   // 绑定来自主进程的事件
   window.flasherApi.onLog(({ text, level }) => {

@@ -3,9 +3,13 @@
  * Universal MCU Flasher CLI
  * 供终端用户、自动化脚本及 Codex / AI Agent 直接调用的命令行接口。
  */
+import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { getSerialPorts, getSwdProbes } from '../main/serial-scanner.js';
-import { MODES_META, createFlasher, previewFlashCommand } from '../main/flasher/flasher-registry.js';
+import { MODES_META, createFlasher, previewFlashCommand, previewInfoCommand, previewEraseCommand } from '../main/flasher/flasher-registry.js';
+import { runBatchRecipe } from '../main/flasher/batch-flasher.js';
+import { inspectFirmwareFile } from '../main/flasher/firmware-parser.js';
+import { diffFirmwareFiles } from '../main/flasher/bin-diff.js';
 import { checkEnvironment } from '../main/env-doctor.js';
 
 function printHelp() {
@@ -19,9 +23,16 @@ function printHelp() {
   doctor                      检查本机 Python 及全部烧录引擎可用状态
   scan-ports                  扫描当前系统可用的串口 (COM口)
   scan-probes                 扫描已连接的 SWD 仿真器探针
+  info                        探测目标芯片信息 / 签名 / Flash ID
+  erase                       擦除目标芯片 Flash
   flash                       烧录固件到目标单片机
+  batch                       按 JSON 配方批量烧录并校验 SHA-256
+  inspect-firmware <file>     解析 .hex/.bin 固件地址范围、校验和与 SHA-256
+  diff <oldFile> <newFile>    对比两份固件的变更字节与脏页分布
 
-烧录选项 (flash):
+烧录/探测/擦除选项 (flash / info / erase / batch / diff):
+  --page-size <bytes>         diff 扇区/页大小 (默认 1024)
+  --recipe, -r <path>         批量烧录配方 JSON 文件路径 (batch 命令必填)
   --mode, -m <mode>           烧录模式: c51 | stm32-swd | stm32-isp | esp | wch | avr
   --file, -f <path>           固件文件路径 (.hex / .bin)
   --port, -p <port>           串口名称 (如 COM3)
@@ -57,7 +68,7 @@ async function main() {
     process.exit(0);
   }
 
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: rawArgs.slice(1),
     options: {
       mode: { type: 'string', short: 'm' },
@@ -72,6 +83,8 @@ async function main() {
       trim: { type: 'string' },
       eeprom: { type: 'string' },
       probe: { type: 'string' },
+      recipe: { type: 'string', short: 'r' },
+      'page-size': { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -134,7 +147,7 @@ async function main() {
     return;
   }
 
-  if (command === 'flash') {
+  if (command === 'flash' || command === 'info' || command === 'erase') {
     const mode = values.mode;
     const config = {
       mode,
@@ -156,10 +169,16 @@ async function main() {
       probeId: values.probe,
     };
 
+    const previewers = {
+      flash: previewFlashCommand,
+      info: previewInfoCommand,
+      erase: previewEraseCommand,
+    };
+
     if (values['dry-run']) {
-      const cmd = previewFlashCommand(config);
-      outputResult(asJson, { dryRun: true, mode, ...cmd }, (res) => {
-        console.log(`[dry-run] mode=${res.mode}`);
+      const cmd = previewers[command](config);
+      outputResult(asJson, { dryRun: true, action: command, mode, ...cmd }, (res) => {
+        console.log(`[dry-run] action=${res.action} mode=${res.mode}`);
         console.log(`可执行文件: ${res.executable}`);
         console.log(`参数列表: ${res.args.join(' ')}`);
       });
@@ -180,10 +199,66 @@ async function main() {
       }
     });
 
-    const result = await flasher.flash(config);
-    outputResult(asJson, { ...result, mode, logs }, (res) => {
-      console.log(res.success ? '烧录完成。' : '烧录未完成。');
+    const result = command === 'info'
+      ? await flasher.probeInfo(config)
+      : command === 'erase'
+        ? await flasher.erase(config)
+        : await flasher.flash(config);
+    outputResult(asJson, { ...result, action: command, mode, logs }, (res) => {
+      console.log(res.success ? `${command} 完成。` : `${command} 未完成。`);
     });
+    return;
+  }
+
+  if (command === 'diff') {
+    const [oldFile, newFile] = positionals;
+    if (!oldFile || !newFile) {
+      throw new Error('diff 需要提供 <oldFile> <newFile>');
+    }
+    const pageSize = values['page-size'] ? Number(values['page-size']) : 1024;
+    const report = diffFirmwareFiles(oldFile, newFile, { pageSize });
+    outputResult(asJson, report, (r) => {
+      console.log(`对比: ${r.oldPath} (${r.oldSize}B) -> ${r.newPath} (${r.newSize}B)`);
+      console.log(`变更字节: ${r.changedBytes} | 脏页: [${r.dirtyPages.join(', ')}] (${r.dirtyPageCount}/${r.totalPages}) | 节省率: ${(r.flashSaveRatio * 100).toFixed(1)}%`);
+    });
+    return;
+  }
+
+  if (command === 'inspect-firmware') {
+    const filePath = values.file || positionals[0];
+    if (!filePath) {
+      throw new Error('inspect-firmware 需要提供固件路径 <file> 或 --file <path>');
+    }
+    const report = inspectFirmwareFile(filePath);
+    outputResult(asJson, report, (r) => {
+      console.log(`固件: ${r.filePath} (${r.format})`);
+      console.log(`大小: ${r.totalBytes} bytes | 分段: ${r.segmentCount} | 地址: ${r.minAddress || '-'} .. ${r.maxAddress || '-'}`);
+      console.log(`SHA-256: ${r.sha256}`);
+    });
+    return;
+  }
+
+  if (command === 'batch') {
+    if (!values.recipe) {
+      throw new Error('batch 命令需要提供 --recipe <path>');
+    }
+    const recipe = JSON.parse(fs.readFileSync(values.recipe, 'utf8'));
+    const logs = [];
+    const summary = await runBatchRecipe(recipe, {
+      dryRun: values['dry-run'],
+      onLog: (entry) => {
+        logs.push(entry);
+        if (!asJson) {
+          console.log(`[${entry.level || 'info'}] ${entry.text}`);
+        }
+      },
+    });
+    outputResult(asJson, { ...summary, logs }, (res) => {
+      console.log(`配方 ${res.name}: ${res.ok ? '全部成功' : '存在失败'} (${res.completedSteps}/${res.totalSteps})`);
+    });
+    if (!summary.ok) {
+      process.exitCode = 1;
+    }
     return;
   }
 

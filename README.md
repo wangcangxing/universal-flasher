@@ -14,7 +14,8 @@
   - **沁恒 CH32 / CH5xx**：基于 `wchisp`，支持原生 USB ISP 直连烧录与串口 ISP 烧录（115200 / 1M / 2M）。
   - **AVR / Arduino**：基于 `avrdude`，支持 Arduino UNO/Nano (`arduino`)、Mega 2560 (`wiring`)、USBasp 硬件编程器等。
 - **现代化科技感交互**：
-  - 串口免编译自动扫描（基于系统底层 WMI，零 C++ 原生模块编译依赖，开箱即用）；
+  - 串口免编译自动扫描与热插拔自动轮询（基于系统底层 WMI，零 C++ 原生模块编译依赖，烧录期间自动暂停轮询）；
+  - 支持「探测芯片」与「擦除 Flash」一键操作；
   - 支持 `.hex` 和 `.bin` 固件文件**直接拖拽**进入窗口；
   - 动态硬件安全防护横幅，防止 5V/3.3V 电平错接烧板；
   - 实时控制台彩色日志输出与百分比进度条。
@@ -138,6 +139,8 @@ npm start
 # 源码运行
 node src/cli/flasher-cli.js list-modes --json
 node src/cli/flasher-cli.js scan-ports --json
+node src/cli/flasher-cli.js info --mode stm32-swd --target stm32f103rc --dry-run --json
+node src/cli/flasher-cli.js erase --mode esp --port COM4 --target esp32s3 --dry-run --json
 node src/cli/flasher-cli.js flash --mode esp --port COM4 --file app.bin --target esp32s3 --address 0x10000 --dry-run --json
 
 # 或使用打包产物内置免 Node 入口
@@ -145,7 +148,7 @@ node src/cli/flasher-cli.js flash --mode esp --port COM4 --file app.bin --target
 ```
 
 ### 2. MCP Server（接入 Codex / Claude Code / Antigravity）
-暴露工具：`list_flasher_modes`、`scan_serial_ports`、`scan_swd_probes`、`flash_firmware`（支持 `dryRun: true` 预演）。
+暴露工具：`list_flasher_modes`、`check_environment`、`scan_serial_ports`、`scan_swd_probes`、`probe_chip_info`、`erase_flash`、`flash_firmware`（均支持 `dryRun: true` 预演）。
 
 **Codex (`~/.codex/config.toml`) 配置示例：**
 ```toml

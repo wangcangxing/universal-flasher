@@ -65,33 +65,46 @@ export function registerIpcHandlers(mainWindow) {
     return result.filePaths[0];
   });
 
-  // 4. 开始烧录
-  ipcMain.handle('start-flash', async (_event, config) => {
+  function safeSend(channel, payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(channel, payload);
+    }
+  }
+
+  mainWindow.on('closed', () => {
     if (activeFlasher) {
-      throw new Error('当前已有烧录任务正在执行中，请勿重复操作！');
+      activeFlasher.cancel();
+      activeFlasher = null;
+    }
+  });
+
+  // 4. 烧录 / 芯片探测 / 擦除共用任务调度
+  async function runFlasherTask(action, config) {
+    if (activeFlasher) {
+      throw new Error('当前已有烧录或设备操作任务正在执行中，请勿重复操作！');
     }
 
     const { mode, ...params } = config;
     activeFlasher = createFlasher(mode);
 
-    // 绑定事件推送回渲染进程
     activeFlasher.on('log', (payload) => {
-      mainWindow.webContents.send('flasher-log', payload);
+      safeSend('flasher-log', payload);
     });
 
     activeFlasher.on('status', (statusText) => {
-      mainWindow.webContents.send('flasher-status', statusText);
+      safeSend('flasher-status', statusText);
     });
 
     activeFlasher.on('progress', (payload) => {
-      mainWindow.webContents.send('flasher-progress', payload);
+      safeSend('flasher-progress', payload);
     });
 
     try {
-      const result = await activeFlasher.flash(params);
-      return result;
+      if (action === 'info') return await activeFlasher.probeInfo(params);
+      if (action === 'erase') return await activeFlasher.erase(params);
+      return await activeFlasher.flash(params);
     } catch (err) {
-      mainWindow.webContents.send('flasher-log', {
+      safeSend('flasher-log', {
         text: `执行失败: ${err.message}`,
         level: 'error',
         timestamp: Date.now()
@@ -100,7 +113,11 @@ export function registerIpcHandlers(mainWindow) {
     } finally {
       activeFlasher = null;
     }
-  });
+  }
+
+  ipcMain.handle('start-flash', async (_event, config) => runFlasherTask('flash', config));
+  ipcMain.handle('probe-chip-info', async (_event, config) => runFlasherTask('info', config));
+  ipcMain.handle('erase-flash', async (_event, config) => runFlasherTask('erase', config));
 
   // 5. 中止烧录
   ipcMain.handle('cancel-flash', async () => {

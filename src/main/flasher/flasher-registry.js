@@ -1,9 +1,9 @@
-import { StcFlasher, buildStcArgs } from './stc-flasher.js';
-import { Stm32SwdFlasher, buildSwdArgs } from './stm32-swd-flasher.js';
-import { Stm32IspFlasher, buildIspArgs } from './stm32-isp-flasher.js';
-import { EspFlasher, buildEspArgs } from './esp-flasher.js';
-import { WchFlasher, buildWchArgs } from './wch-flasher.js';
-import { AvrFlasher, buildAvrArgs } from './avr-flasher.js';
+import { StcFlasher, buildStcArgs, buildStcInfoArgs, buildStcEraseArgs } from './stc-flasher.js';
+import { Stm32SwdFlasher, buildSwdArgs, buildSwdInfoArgs, buildSwdEraseArgs } from './stm32-swd-flasher.js';
+import { Stm32IspFlasher, buildIspArgs, buildIspInfoArgs, buildIspEraseArgs } from './stm32-isp-flasher.js';
+import { EspFlasher, buildEspArgs, buildEspInfoArgs, buildEspEraseArgs } from './esp-flasher.js';
+import { WchFlasher, buildWchArgs, buildWchInfoArgs, buildWchEraseArgs } from './wch-flasher.js';
+import { AvrFlasher, buildAvrArgs, buildAvrInfoArgs, buildAvrEraseArgs } from './avr-flasher.js';
 
 export const FLASHER_MAP = {
   'c51': StcFlasher,
@@ -67,48 +67,56 @@ export function createFlasher(mode) {
   return new FlasherClass();
 }
 
-/**
- * 预览将要执行的底层命令与参数（不启动子进程，不触碰任何硬件）。
- * @param {object} config
- * @returns {{ executable: string, args: string[] }}
- */
-export function previewFlashCommand(config) {
-  const { mode, ...params } = config;
-  const flasher = createFlasher(mode);
+const BUILDERS_BY_MODE = {
+  'c51': { flash: buildStcArgs, info: buildStcInfoArgs, erase: buildStcEraseArgs },
+  'stm32-swd': { flash: buildSwdArgs, info: buildSwdInfoArgs, erase: buildSwdEraseArgs },
+  'stm32-isp': { flash: buildIspArgs, info: buildIspInfoArgs, erase: buildIspEraseArgs },
+  'esp': { flash: buildEspArgs, info: buildEspInfoArgs, erase: buildEspEraseArgs },
+  'wch': { flash: buildWchArgs, info: buildWchInfoArgs, erase: buildWchEraseArgs },
+  'avr': { flash: buildAvrArgs, info: buildAvrInfoArgs, erase: buildAvrEraseArgs },
+};
 
-  if (mode === 'c51') {
-    if (!params.port) throw new Error('c51 模式需要提供 port (如 COM3)');
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildStcArgs(params) };
+function validateConnectionParams(mode, params) {
+  if ((mode === 'c51' || mode === 'stm32-isp' || mode === 'esp') && !params.port) {
+    throw new Error(`${mode} 模式需要提供 port (如 COM3)`);
   }
-  if (mode === 'stm32-swd') {
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildSwdArgs(params) };
-  }
-  if (mode === 'stm32-isp') {
-    if (!params.port) throw new Error('stm32-isp 模式需要提供 port (如 COM3)');
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildIspArgs(params) };
-  }
-  if (mode === 'esp') {
-    if (!params.port) throw new Error('esp 模式需要提供 port (如 COM3)');
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildEspArgs(params) };
-  }
-  if (mode === 'wch') {
-    if ((params.transport === 'serial') && !params.port) {
-      throw new Error('wch 串口模式需要提供 port');
-    }
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildWchArgs(params) };
+  if (mode === 'wch' && params.transport === 'serial' && !params.port) {
+    throw new Error('wch 串口模式需要提供 port');
   }
   if (mode === 'avr') {
     const programmer = params.programmer || 'arduino';
     if (programmer !== 'usbasp' && !params.port) {
       throw new Error(`avr (${programmer}) 模式需要提供 port`);
     }
-    if (!params.filePath) throw new Error('需要提供固件路径 filePath');
-    return { executable: flasher.pythonPath, args: buildAvrArgs(params) };
   }
-  throw new Error(`未知模式: ${mode}`);
+}
+
+function previewCommand(action, config) {
+  const { mode, ...params } = config;
+  const flasher = createFlasher(mode);
+  const builder = BUILDERS_BY_MODE[mode]?.[action];
+  if (!builder) throw new Error(`未知模式或操作: ${mode}/${action}`);
+
+  validateConnectionParams(mode, params);
+  if (action === 'flash' && !params.filePath) {
+    throw new Error('需要提供固件路径 filePath');
+  }
+  return { executable: flasher.pythonPath, args: builder(params) };
+}
+
+/**
+ * 预览将要执行的底层命令与参数（不启动子进程，不触碰任何硬件）。
+ * @param {object} config
+ * @returns {{ executable: string, args: string[] }}
+ */
+export function previewFlashCommand(config) {
+  return previewCommand('flash', config);
+}
+
+export function previewInfoCommand(config) {
+  return previewCommand('info', config);
+}
+
+export function previewEraseCommand(config) {
+  return previewCommand('erase', config);
 }

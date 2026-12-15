@@ -117,7 +117,7 @@ def main():
     parser.add_argument("-b", "--baudrate", default="115200")
     parser.add_argument("--no-verify", action="store_true")
     parser.add_argument("--no-reset", action="store_true")
-    parser.add_argument("command", nargs="?", choices=["flash", "info"], default="flash")
+    parser.add_argument("command", nargs="?", choices=["flash", "info", "erase"], default="flash")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
 
@@ -137,6 +137,18 @@ def main():
         print(f"BTVER: {btver}", flush=True)
 
         if args.command == "info":
+            return
+
+        if args.command == "erase":
+            seed = b"\x00" * 30
+            transport.exchange(CMD_ISP_KEY, seed)
+            sectors = 64
+            print(f"Erasing code flash ({sectors} KB)...", flush=True)
+            transport.exchange(CMD_ERASE, sectors.to_bytes(4, "little"))
+            if not args.no_reset:
+                print("Resetting target...", flush=True)
+                transport.exchange(CMD_ISP_END, b"\x01")
+            print("Erase done", flush=True)
             return
 
         if not args.file:
