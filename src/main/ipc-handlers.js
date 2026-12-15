@@ -1,9 +1,12 @@
 import { ipcMain, dialog, app } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { getSerialPorts, getSwdProbes } from './serial-scanner.js';
 import { createFlasher } from './flasher/flasher-registry.js';
 import { checkEnvironment } from './env-doctor.js';
 import { ConfigStore } from './config-store.js';
+import { runBatchRecipe } from './flasher/batch-flasher.js';
+import { inspectFirmwareFile } from './flasher/firmware-parser.js';
 
 let activeFlasher = null;
 
@@ -65,6 +68,25 @@ export function registerIpcHandlers(mainWindow) {
     return result.filePaths[0];
   });
 
+  // 3c. 批量烧录配方（JSON）选择：返回路径与文本，渲染层无需 fs 权限
+  ipcMain.handle('select-batch-recipe-file', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择批量烧录配方文件 (JSON)',
+      filters: [
+        { name: 'JSON 配方 (*.json)', extensions: ['json'] },
+        { name: '所有文件 (*.*)', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    try {
+      return { path: filePath, text: fs.readFileSync(filePath, 'utf8') };
+    } catch (err) {
+      throw new Error(`读取配方文件失败: ${err.message}`);
+    }
+  });
+
   function safeSend(channel, payload) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(channel, payload);
@@ -118,6 +140,35 @@ export function registerIpcHandlers(mainWindow) {
   ipcMain.handle('start-flash', async (_event, config) => runFlasherTask('flash', config));
   ipcMain.handle('probe-chip-info', async (_event, config) => runFlasherTask('info', config));
   ipcMain.handle('erase-flash', async (_event, config) => runFlasherTask('erase', config));
+
+  // 4b. 批量烧录（按 JSON 配方逐条执行，可预演；日志/进度复用同一通道）
+  ipcMain.handle('start-batch-flash', async (_event, payload = {}) => {
+    if (activeFlasher) {
+      throw new Error('当前已有烧录或设备操作任务正在执行中，请勿重复操作！');
+    }
+    try {
+      return await runBatchRecipe(payload.recipe, {
+        dryRun: Boolean(payload.dryRun),
+        onLog: (entry) => safeSend('flasher-log', {
+          text: entry?.text || '',
+          level: entry?.level || 'info',
+          timestamp: Date.now(),
+        }),
+        onProgress: (p) => safeSend('flasher-progress', {
+          percent: p?.percent ?? 0,
+          detail: p?.label || '',
+        }),
+      });
+    } catch (err) {
+      safeSend('flasher-log', { text: `批量烧录失败: ${err.message}`, level: 'error', timestamp: Date.now() });
+      throw err;
+    }
+  });
+
+  // 4c. 固件文件解析（Intel HEX / BIN 地址范围 + SHA-256）
+  ipcMain.handle('inspect-firmware-file', async (_event, filePath) => {
+    return inspectFirmwareFile(filePath);
+  });
 
   // 5. 中止烧录
   ipcMain.handle('cancel-flash', async () => {

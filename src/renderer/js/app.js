@@ -650,6 +650,90 @@ async function handleCancelFlash() {
   await window.flasherApi.cancelFlash();
 }
 
+// ---------- 批量烧录 / 固件校验 ----------
+
+function batchOut(text) {
+  const box = document.getElementById('batchResultOutput');
+  if (box) box.textContent = String(text ?? '');
+}
+
+function openBatchModal() {
+  document.getElementById('batchModal')?.classList.remove('hidden');
+}
+
+function closeBatchModal() {
+  document.getElementById('batchModal')?.classList.add('hidden');
+}
+
+async function pickBatchRecipe() {
+  try {
+    const picked = await window.flasherApi.selectBatchRecipeFile();
+    if (!picked) return;
+    const input = document.getElementById('batchRecipeInput');
+    if (input) input.value = picked.text;
+    const label = document.getElementById('batchRecipePath');
+    if (label) label.textContent = picked.path;
+  } catch (err) {
+    batchOut(`读取配方失败: ${err.message}`);
+  }
+}
+
+async function handleStartBatch() {
+  if (isFlashing) return;
+  const input = document.getElementById('batchRecipeInput');
+  const raw = (input?.value || '').trim();
+  if (!raw) {
+    batchOut('请先粘贴或选择 JSON 配方内容。');
+    return;
+  }
+  let recipe;
+  try {
+    recipe = JSON.parse(raw);
+  } catch (err) {
+    batchOut(`配方不是合法 JSON: ${err.message}`);
+    return;
+  }
+  const dryRun = document.getElementById('batchDryRunCheck')?.checked !== false;
+  const summary = document.getElementById('batchSummary');
+  const btn = document.getElementById('startBatchBtn');
+  if (btn) btn.disabled = true;
+  if (summary) summary.textContent = dryRun ? '预演中…' : '烧录中…';
+  batchOut('执行中…');
+  setFlashingState(true);
+  try {
+    const result = await window.flasherApi.startBatchFlash({ recipe, dryRun });
+    const lines = [
+      `名称: ${result.name ?? recipe.name ?? '-'}`,
+      `结果: ${result.ok ? '成功' : '存在失败步骤'} ｜ 完成 ${result.completedSteps ?? 0}/${result.totalSteps ?? '-'} ｜ dryRun=${result.dryRun}`,
+    ];
+    for (const step of result.results ?? []) {
+      const suffix = step.error ? ` 错误: ${step.error}` : (step.command ? ` 命令: ${step.command}` : '');
+      lines.push(`- [${step.index + 1}] ${step.label ?? step.mode ?? ''} → ${step.ok ? 'OK' : 'FAIL'}${step.sha256 ? ` sha256=${step.sha256.slice(0, 12)}…` : ''}${suffix}`);
+    }
+    batchOut(lines.join('\n'));
+    if (summary) summary.textContent = result.ok ? '全部完成' : '有步骤失败';
+  } catch (err) {
+    batchOut(`批量烧录失败: ${err.message}`);
+    if (summary) summary.textContent = '执行失败';
+  } finally {
+    setFlashingState(false);
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleInspectFirmware() {
+  if (!selectedFilePath) {
+    alert('请先选择待校验的 .hex 或 .bin 固件文件！');
+    return;
+  }
+  try {
+    const info = await window.flasherApi.inspectFirmwareFile(selectedFilePath);
+    appendLog(`固件校验 [${info.format}] ${info.fileSize} 字节 ｜ 地址 ${info.minAddress ?? '—'} ~ ${info.maxAddress ?? '—'} ｜ SHA-256 ${info.sha256}`, 'info');
+  } catch (err) {
+    appendLog(`固件校验失败: ${err.message}`, 'error');
+  }
+}
+
 // 事件监听与初始化
 function init() {
   // Tab 按钮点击
@@ -734,6 +818,16 @@ function init() {
   clearLogBtn.addEventListener('click', () => {
     logTerminal.innerHTML = '';
     appendLog('日志已清空。', 'info');
+  });
+
+  document.getElementById('openBatchBtn')?.addEventListener('click', openBatchModal);
+  document.getElementById('inspectFirmwareBtn')?.addEventListener('click', handleInspectFirmware);
+  document.getElementById('pickBatchRecipeBtn')?.addEventListener('click', pickBatchRecipe);
+  document.getElementById('startBatchBtn')?.addEventListener('click', handleStartBatch);
+  document.getElementById('closeBatchBtn')?.addEventListener('click', closeBatchModal);
+  document.getElementById('closeBatchBtn2')?.addEventListener('click', closeBatchModal);
+  document.getElementById('batchModal')?.addEventListener('click', (e) => {
+    if (e.target === document.getElementById('batchModal')) closeBatchModal();
   });
 
   startPortHotPlugPolling();

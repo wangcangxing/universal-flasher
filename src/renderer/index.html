@@ -226,6 +226,12 @@
         <button id="eraseFlashBtn" class="btn-secondary" title="擦除目标芯片 Flash">
           <span class="btn-icon">🧹</span> 擦除 Flash
         </button>
+        <button id="inspectFirmwareBtn" class="btn-secondary" title="解析当前固件的格式、地址范围与 SHA-256">
+          <span class="btn-icon">🔎</span> 校验固件
+        </button>
+        <button id="openBatchBtn" class="btn-secondary" title="按 JSON 配方批量烧录多步/多台设备">
+          <span class="btn-icon">📦</span> 批量烧录
+        </button>
         <button id="cancelFlashBtn" class="btn-danger" disabled>
           <span class="btn-icon">⏹</span> 中止操作
         </button>
@@ -248,6 +254,37 @@
       </div>
     </main>
   </div>
+  </div>
+
+  <!-- 批量烧录模态框（JSON 配方） -->
+  <div class="modal-backdrop hidden" id="batchModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📦 批量烧录（JSON 配方）</h3>
+        <button class="modal-close-btn" id="closeBatchBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 10px;font-size:12px;line-height:1.6;opacity:.85">
+          配方格式：<code>{"name":"批次名","stopOnError":true,"steps":[{"mode":"c51","filePath":"...hex","port":"COM3","expectedSha256":"..."}]}</code><br>
+          每步可带 <code>expectedSha256</code> 做完整性校验；勾选「仅预演」时只生成命令不真正写芯片。
+        </p>
+        <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
+          <button id="pickBatchRecipeBtn" class="btn-secondary" type="button">📂 选择配方文件</button>
+          <label class="checkbox-line"><input type="checkbox" id="batchDryRunCheck" checked> 仅预演（dry-run）</label>
+          <span id="batchRecipePath" style="font-size:12px;opacity:.75"></span>
+        </div>
+        <textarea id="batchRecipeInput" class="form-input" rows="9"
+          style="width:100%;resize:vertical;font-family:Consolas,monospace;font-size:12px"
+          placeholder='{"name":"产线批次","stopOnError":true,"steps":[{"mode":"c51","filePath":"D:\\\\fw.hex","port":"COM3"}]}'></textarea>
+        <pre id="batchResultOutput"
+          style="margin:10px 0 0;max-height:170px;overflow:auto;font-size:12px;line-height:1.55;white-space:pre-wrap">等待开始…</pre>
+      </div>
+      <div class="modal-footer">
+        <span class="doctor-summary" id="batchSummary"></span>
+        <button class="btn-secondary" id="closeBatchBtn2" type="button">关闭</button>
+        <button class="btn-primary" id="startBatchBtn" type="button">🚀 开始批量烧录</button>
+      </div>
+    </div>
   </div>
 
   <!-- 环境体检模态框 -->
