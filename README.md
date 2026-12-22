@@ -13,10 +13,12 @@
   - **ESP32 / ESP8266 全系列**：基于乐鑫官方 `esptool`，支持自动复位进下载模式、默认 `0x0` 及自定义基址烧录与 MD5/Hash 校验。
   - **沁恒 CH32 / CH5xx**：基于 `wchisp`，支持原生 USB ISP 直连烧录与串口 ISP 烧录（115200 / 1M / 2M）。
   - **AVR / Arduino**：基于 `avrdude`，支持 Arduino UNO/Nano (`arduino`)、Mega 2560 (`wiring`)、USBasp 硬件编程器等。
-- **现代化科技感交互**：
-  - 串口免编译自动扫描与热插拔自动轮询（基于系统底层 WMI，零 C++ 原生模块编译依赖，烧录期间自动暂停轮询）；
-  - 支持「探测芯片」与「擦除 Flash」一键操作；
-  - 支持 `.hex` 和 `.bin` 固件文件**直接拖拽**进入窗口；
+- **现代化科技感交互与实用工具链**：
+  - 专属科技感应用图标（`tools/make-icon.py` 生成 `assets/icon.png` 与多尺寸 `assets/icon.ico`，已接入主窗口与 `pack:exe` 打包流程）；
+  - 串口免编译自动扫描与热插拔自动轮询（基于系统底层 WMI，零 C++ 原生模块编译依赖；每 **3 秒**静默检测热插拔变化，并在烧录或串口监视器运行期间自动暂停轮询）；
+  - 支持「探测芯片 (`info`)」、「擦除 Flash (`erase`)」与「备份 Flash (`read`)」全链路操作（`c51` / `wch` 因硬件 ISP 协议不支持读回，界面「💾 备份 Flash」按钮自动禁用并给出提示）；
+  - 内置轻量双标签终端（**「🖥 烧录控制台」/「📡 串口监视器」**），烧录/擦除/探测/备份及批量烧录前自动释放被监视器占用的 COM 口；
+  - 支持 `.hex` 和 `.bin` 固件文件**直接拖拽**进入窗口，支持固件校验与 JSON 配方批量烧录；
   - 动态硬件安全防护横幅，防止 5V/3.3V 电平错接烧板；
   - 实时控制台彩色日志输出与百分比进度条。
 
@@ -80,8 +82,9 @@
 | **ESP32 / ESP8266 驱动** | [esptool](https://github.com/espressif/esptool) | Python | **GPL-2.0-or-later**（外部可选子进程） |
 | **沁恒 CH32 / CH5xx 驱动** | 内置清洁室实现 (`wch_isp.py`, 基于 WCH ISP 协议) | Python | **PolyForm-Noncommercial-1.0.0** |
 | **AVR / Arduino 驱动** | 内置清洁室实现 (`avr_stk500.py`, 基于 Microchip AVR061) | Python | **PolyForm-Noncommercial-1.0.0** |
+| **轻量串口监视器引擎** | 内置清洁室实现 (`serial_monitor.py`, 基于 pyserial) | Python | **PolyForm-Noncommercial-1.0.0** |
 
-> ⚠️ **许可证说明**：本项目自身代码及内置三大自研协议引擎采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（仅限非商业/个人研究用途）。`stcgal` (MIT) 与 `pyocd` (Apache-2.0) 为宽松许可；仅 `esptool`（GPL-2.0-or-later）保持为外部独立子进程调用，本仓库及打包产物均**不捆绑**任何 GPL 二进制或源码。
+> ⚠️ **许可证说明**：本项目自身代码及内置四大自研引擎（`stm32_isp.py`、`wch_isp.py`、`avr_stk500.py`、`serial_monitor.py`）采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（仅限非商业/个人研究用途）。`stcgal` (MIT) 与 `pyocd` (Apache-2.0) 为宽松许可；仅 `esptool`（GPL-2.0-or-later）保持为外部独立子进程调用，本仓库及打包产物均**不捆绑**任何 GPL 二进制或源码。
 
 ---
 
@@ -104,16 +107,35 @@ cd D:\program\universal-flasher
 npm install
 ```
 
-**运行测试（无需硬件，纯逻辑测试 + pyOCD 目标清单核对）：**
+**运行测试（无需硬件，纯函数 / `--dry-run` / `--version` 验证与 pyOCD 目标清单核对）：**
 ```bash
 npm test
 # 等价于：
 node --test tests/*.test.mjs
 ```
 
-**指定 Python 解释器（`FLASHER_PYTHON` 环境变量）：**
+**Python 运行时解析顺序与便携 Python Embeddable 支持：**
 
-底层烧录引擎（stcgal / pyOCD / stm32loader）以 Python 子进程方式调用。`findPython()` 会在启动时自动探测**同时装好 `stcgal`/`pyocd`/`stm32loader` 三个模块**的解释器（依次尝试 `FLASHER_PYTHON` 覆盖 → Windows 的 `py -3` → PATH 上的 `python`/`python3` → 旧的 `D:\Python312\python.exe` 兜底）。若自动探测到的是缺依赖的解释器，日志会明确告警。如需指定某个 Python（例如已装好依赖的虚拟环境），在启动前设置 `FLASHER_PYTHON`：
+底层烧录引擎与串口监视器以 Python 子进程方式调用。`src/main/flasher/base-flasher.js` 中的 `findPython()` 按以下优先级自动解析解释器：
+1. `FLASHER_PYTHON` 环境变量显式覆盖（若可执行则优先采用）；
+2. 随包便携 Python：`BUNDLED_PYTHON_PATH`（即 `runtime/python/python.exe`）及打包 EXE 同级 `runtime/python/python.exe`；
+3. Windows `py -3` 启动器；
+4. 系统 `PATH` 中的 `python` / `python3` 与旧兜底路径 `D:\Python312\python.exe`。
+
+如需将官方 Windows Python Embeddable 打包进 `runtime/python/`（该目录已在 `.gitignore` 中忽略，不会入库），可使用 `tools/bundle-python.mjs`：
+```powershell
+# 预演安装计划（不联网、不写盘，输出 JSON）
+node tools/bundle-python.mjs --dry-run
+
+# 联网下载 Python 3.12.7 Embeddable 并安装必需依赖（可选加 --with-esptool）
+node tools/bundle-python.mjs
+node tools/bundle-python.mjs --with-esptool
+
+# 离线模式：从本机已有 Python 目录复制到 runtime/python/ 并修补 python3xx._pth
+node tools/bundle-python.mjs --from D:\Python312
+```
+
+如需临时指定其他 Python 解释器（例如虚拟环境），可在启动前设置 `FLASHER_PYTHON`：
 
 ```powershell
 # PowerShell（临时生效，仅当前终端会话）
@@ -126,7 +148,24 @@ set FLASHER_PYTHON=C:\path\to\your\python.exe
 npm start
 ```
 
-该变量由主进程的 `findPython()` 读取；须指向一个**已安装所需 Python 包**（`pyocd`、`stcgal`、`stm32loader`）的解释器。测试脚本中的 pyOCD 目标核对默认使用 `D:\Python312\python.exe`，可通过 `FLASHER_PYTHON` 覆盖。
+该变量由主进程的 `findPython()` 读取；须指向已安装 `pyserial`、`intelhex`、`pyusb`、`stcgal`、`pyocd`（以及可选 `esptool`）的 Python 解释器。
+
+**生成应用图标（`assets/icon.png` 与多尺寸 `assets/icon.ico`）：**
+```powershell
+python tools/make-icon.py
+# 可选输出到指定目录：
+python tools/make-icon.py --out-dir .\tmp-icons
+```
+依赖 `Pillow`，生成后 `src/main/main.js` 会自动加载窗口图标，`tools/pack-exe.mjs` 会自动打包 `assets/`。
+
+---
+
+## 📡 轻量串口监视器与热插拔检测
+
+- **双线程转发引擎**：`src/main/engines/serial_monitor.py` 基于 `pyserial` 实现独立 RX/TX 双线程实时转发（支持 `--version`、`-p/--port`、`-b/--baud`、`--encoding`）；主进程 `src/main/serial-monitor.js`（`SerialMonitorManager`）在 `stop()` 时关闭 stdin 并等待子进程 `'close'` 事件，确保 Windows 彻底释放 COM 句柄。
+- **双标签终端**：桌面端底部面板提供 **「🖥 烧录控制台」** 与 **「📡 串口监视器」** 双标签，支持波特率选择、连接/断开、清空接收、发送输入及 `CRLF`/`LF`/`CR`/无换行结束符选择。
+- **串口互斥与自动释放**：在执行烧录、`info` / `erase` / `read` 或批量烧录前，主进程会先自动停止正在运行的串口监视器并推送 `released-for-flash` 状态；烧录或辅助操作执行期间也会阻止启动串口监视器。
+- **3 秒静默热插拔轮询**：串口模式下每 3 秒静默扫描端口变化并仅在列表变更时刷新下拉框；当正在烧录、串口监视器已连接、窗口隐藏或当前模式不使用串口时自动暂停轮询。
 
 ---
 
@@ -135,20 +174,23 @@ npm start
 本项目将底层烧录注册表解耦为独立端口，**除了桌面 GUI 外，还提供标准 CLI 与零依赖 stdio MCP Server**：
 
 ### 1. CLI 命令行接口
+`src/cli/flasher-cli.js` 与注册表 `flasher-registry.js`（`previewAuxCommand(action, config)` / `runAuxAction(action, config)`）完整支持全 6 种模式的辅助操作及 `read` 备份链路（`c51` / `wch` 的 `read` 会按协议限制明确拒绝）：
 ```powershell
 # 源码运行
 node src/cli/flasher-cli.js list-modes --json
+node src/cli/flasher-cli.js doctor --json
 node src/cli/flasher-cli.js scan-ports --json
 node src/cli/flasher-cli.js info --mode stm32-swd --target stm32f103rc --dry-run --json
-node src/cli/flasher-cli.js erase --mode esp --port COM4 --target esp32s3 --dry-run --json
+node src/cli/flasher-cli.js erase --mode wch --transport usb --dry-run --json
+node src/cli/flasher-cli.js read --mode stm32-isp --port COM3 --address 0x08000000 --length 65536 --out backup.bin --dry-run --json
 node src/cli/flasher-cli.js flash --mode esp --port COM4 --file app.bin --target esp32s3 --address 0x10000 --dry-run --json
 
 # 或使用打包产物内置免 Node 入口
-.\dist\Universal-MCU-Flasher-win32-x64\flasher-cli.cmd list-modes --json
+.\dist\Universal-MCU-Flasher-win32-x64\flasher-cli.cmd doctor --json
 ```
 
 ### 2. MCP Server（接入 Codex / Claude Code / Antigravity）
-暴露工具：`list_flasher_modes`、`check_environment`、`scan_serial_ports`、`scan_swd_probes`、`probe_chip_info`、`erase_flash`、`flash_firmware`（均支持 `dryRun: true` 预演）。
+暴露 10 个工具：`list_flasher_modes`、`check_environment`、`scan_serial_ports`、`scan_swd_probes`、`flash_firmware`、`probe_chip_info`、`erase_flash`、`chip_action`（统一支持 `action: "info" | "erase" | "read"` 与 `outFile` / `length` / `address`）、`run_flash_recipe`、`inspect_firmware`（涉及硬件操作的工具均支持 `dryRun: true` 预演）。
 
 **Codex (`~/.codex/config.toml`) 配置示例：**
 ```toml
@@ -170,15 +212,20 @@ command = "D:\\program\\universal-flasher\\dist\\Universal-MCU-Flasher-win32-x64
 
 ---
 
-## 📦 打包为 Windows 可执行程序 (.exe)
+## 📦 打包为 Windows 可执行程序 (.exe) 与 CI/Release
 
 ```powershell
 npm run pack:exe
 ```
-产物输出至 `dist/Universal-MCU-Flasher-win32-x64/`：
+`tools/pack-exe.mjs` 会自动检测并拷贝 `assets/`（以及本地存在时的 `runtime/python/`）到打包目录 `resources/app/`，若检测到本地 `rcedit` 工具还会为 EXE 嵌入 `assets/icon.ico`。产物输出至 `dist/Universal-MCU-Flasher-win32-x64/`：
 - `Universal-MCU-Flasher.exe`：独立桌面端烧录器
 - `flasher-cli.cmd`：免 Node 环境 CLI 入口
 - `flasher-mcp.cmd`：免 Node 环境 MCP Server 入口
+
+### GitHub Actions CI + 自动 Release 工作流
+- 配置文件：`.github/workflows/ci-release.yml`
+- **CI 测试 (`test` job, `windows-latest`)**：在 `main`/`master` 的 `push`、`pull_request` 以及 `v*` 标签推送时自动安装 Node 22、Python 3.12 与必需 Python 包，遍历 `src`/`tests`/`tools` 执行 `node --check` 并运行 `npm test`。
+- **自动发布 (`release` job, `windows-latest`)**：仅在推送 `v*` 标签且 `test` 通过后触发，自动执行 `python tools/make-icon.py`、`npm run pack:exe`，生成 `dist/Universal-MCU-Flasher-<tag>-win32-x64.zip` 与 `dist/SHA256SUMS.txt` 并发布到 GitHub Release。
 
 ---
 
