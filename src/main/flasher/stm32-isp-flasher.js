@@ -49,6 +49,29 @@ export function buildIspEraseArgs(opts) {
   return [...buildIspCommonArgs(opts), '--erase-only'];
 }
 
+export function buildIspReadArgs({
+  port,
+  baud = 115200,
+  swapRtsDtr = false,
+  resetActiveHigh = false,
+  boot0ActiveLow = false,
+  baseAddress = '0x08000000',
+  address,
+  length = 65536,
+  outFile,
+  filePath,
+} = {}) {
+  const addr = address || baseAddress || '0x08000000';
+  const len = Number(length ?? 65536);
+  const out = outFile || filePath || 'flash-backup.bin';
+  return [
+    ...buildIspCommonArgs({ port, baud, swapRtsDtr, resetActiveHigh, boot0ActiveLow }),
+    '-a', String(addr),
+    '--read', out,
+    '--length', String(len),
+  ];
+}
+
 export class Stm32IspFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -205,5 +228,35 @@ export class Stm32IspFlasher extends BaseFlasher {
       successLog: '✓ STM32 ISP 整片擦除成功',
       errorPrefix: 'STM32 ISP 擦除失败',
     });
+  }
+
+  async readFlash({
+    port,
+    baud = 115200,
+    swapRtsDtr = false,
+    resetActiveHigh = false,
+    boot0ActiveLow = false,
+    baseAddress = '0x08000000',
+    address,
+    length = 65536,
+    outFile,
+    filePath,
+  } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    const out = outFile || filePath;
+    if (!out) throw new Error('未指定备份输出文件路径 (outFile)！');
+    const len = Number(length ?? 65536);
+    if (!Number.isFinite(len) || len <= 0) throw new Error('读取长度 length 必须大于 0！');
+    const addr = address || baseAddress || '0x08000000';
+    return this.runCommand(
+      buildIspReadArgs({ port, baud, swapRtsDtr, resetActiveHigh, boot0ActiveLow, baseAddress, address: addr, length: len, outFile: out }),
+      {
+        startStatus: '正在通过串口 ISP 备份 STM32 Flash...',
+        startLog: `读取 STM32 ISP Flash | 串口: ${port} | 地址: ${addr} | 长度: ${len} bytes | 输出: ${out}`,
+        successStatus: 'STM32 ISP Flash 备份完成',
+        successLog: `✓ STM32 ISP Flash 已备份至 ${out}`,
+        errorPrefix: 'STM32 ISP 读取失败',
+      }
+    );
   }
 }

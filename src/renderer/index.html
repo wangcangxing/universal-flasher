@@ -226,6 +226,9 @@
         <button id="eraseFlashBtn" class="btn-secondary" title="擦除目标芯片 Flash">
           <span class="btn-icon">🧹</span> 擦除 Flash
         </button>
+        <button id="readFlashBtn" class="btn-secondary" title="读取/备份目标芯片 Flash 到 .bin 文件">
+          <span class="btn-icon">💾</span> 备份 Flash
+        </button>
         <button id="inspectFirmwareBtn" class="btn-secondary" title="解析当前固件的格式、地址范围与 SHA-256">
           <span class="btn-icon">🔎</span> 校验固件
         </button>
@@ -240,16 +243,52 @@
         </button>
       </div>
 
-      <!-- 实时日志终端 -->
+      <!-- 实时日志终端 / 串口监视器双标签面板 -->
       <div class="terminal-panel">
         <div class="terminal-header">
-          <span>🖥 烧录实时输出 (Live Console)</span>
+          <div class="terminal-tabs">
+            <button id="tabConsoleBtn" class="terminal-tab-btn active" type="button">🖥 烧录控制台</button>
+            <button id="tabMonitorBtn" class="terminal-tab-btn" type="button">📡 串口监视器</button>
+          </div>
           <label class="auto-scroll-toggle">
             <input type="checkbox" id="autoScrollCheck" checked> 自动滚屏
           </label>
         </div>
         <div class="terminal-body" id="logTerminal">
           <div class="log-line info">[系统] Universal MCU Flasher 已启动就绪。请选择芯片类型与固件文件。</div>
+        </div>
+        <div class="serial-monitor-pane hidden" id="serialMonitorPane">
+          <div class="monitor-toolbar">
+            <label class="monitor-baud-label" for="monitorBaudSelect">波特率</label>
+            <select id="monitorBaudSelect" class="form-select monitor-baud-select">
+              <option value="9600">9600</option>
+              <option value="19200">19200</option>
+              <option value="38400">38400</option>
+              <option value="57600">57600</option>
+              <option value="115200" selected>115200</option>
+              <option value="230400">230400</option>
+              <option value="460800">460800</option>
+              <option value="921600">921600</option>
+              <option value="1000000">1000000</option>
+              <option value="2000000">2000000</option>
+            </select>
+            <button id="monitorToggleBtn" class="btn-secondary monitor-toggle-btn" type="button">🔌 连接串口</button>
+            <button id="monitorClearBtn" class="btn-secondary monitor-clear-btn" type="button">清空接收</button>
+            <span id="monitorStatusBadge" class="monitor-status-badge">未连接</span>
+          </div>
+          <div class="terminal-body monitor-terminal" id="monitorTerminal">
+            <div class="log-line info">[串口监视器] 请在上方选择 COM 口，点击“连接串口”开始实时收发。烧录或芯片操作前将自动释放串口。</div>
+          </div>
+          <div class="monitor-tx-row">
+            <input type="text" id="monitorInput" class="form-input monitor-input" placeholder="输入发送内容（按 Enter 发送）..." autocomplete="off" spellcheck="false">
+            <select id="monitorLineEnding" class="form-select monitor-line-ending">
+              <option value="crlf" selected>CRLF (\r\n)</option>
+              <option value="lf">LF (\n)</option>
+              <option value="cr">CR (\r)</option>
+              <option value="none">无换行</option>
+            </select>
+            <button id="monitorSendBtn" class="btn-primary monitor-send-btn" type="button" disabled>发送</button>
+          </div>
         </div>
       </div>
     </main>

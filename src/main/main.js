@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerIpcHandlers } from './ipc-handlers.js';
@@ -8,7 +9,16 @@ const __dirname = path.dirname(__filename);
 
 let mainWindow = null;
 
+function resolveAppIcon() {
+  const candidates = [
+    path.join(__dirname, '..', '..', 'assets', 'icon.png'),
+    path.join(__dirname, '..', '..', 'assets', 'icon.ico'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
 function createWindow() {
+  const iconPath = resolveAppIcon();
   mainWindow = new BrowserWindow({
     width: 1060,
     height: 780,
@@ -18,6 +28,7 @@ function createWindow() {
     title: 'Universal MCU Flasher - 多合一单片机烧录器',
     autoHideMenuBar: true,
     backgroundColor: '#080c16',
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,

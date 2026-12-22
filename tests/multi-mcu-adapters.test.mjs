@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { buildEspArgs, buildEspInfoArgs, buildEspEraseArgs, parseEspProgress } from '../src/main/flasher/esp-flasher.js';
+import { buildEspArgs, buildEspInfoArgs, buildEspEraseArgs, buildEspReadArgs, parseEspProgress } from '../src/main/flasher/esp-flasher.js';
 import { buildWchArgs, buildWchInfoArgs, buildWchEraseArgs, parseWchProgress, WCH_ISP_SCRIPT } from '../src/main/flasher/wch-flasher.js';
-import { buildAvrArgs, buildAvrInfoArgs, buildAvrEraseArgs, parseAvrProgress, AVR_STK500_SCRIPT } from '../src/main/flasher/avr-flasher.js';
-import { buildIspArgs, buildIspInfoArgs, buildIspEraseArgs, STM32_ISP_SCRIPT } from '../src/main/flasher/stm32-isp-flasher.js';
-import { buildStcInfoArgs, buildStcEraseArgs } from '../src/main/flasher/stc-flasher.js';
-import { buildSwdInfoArgs, buildSwdEraseArgs } from '../src/main/flasher/stm32-swd-flasher.js';
+import { buildAvrArgs, buildAvrInfoArgs, buildAvrEraseArgs, buildAvrReadArgs, parseAvrProgress, AVR_STK500_SCRIPT } from '../src/main/flasher/avr-flasher.js';
+import { buildIspArgs, buildIspInfoArgs, buildIspEraseArgs, buildIspReadArgs, STM32_ISP_SCRIPT } from '../src/main/flasher/stm32-isp-flasher.js';
+import { StcFlasher, buildStcInfoArgs, buildStcEraseArgs } from '../src/main/flasher/stc-flasher.js';
+import { buildSwdInfoArgs, buildSwdEraseArgs, buildSwdReadArgs } from '../src/main/flasher/stm32-swd-flasher.js';
+import { WchFlasher } from '../src/main/flasher/wch-flasher.js';
+import { MODES_META, previewReadCommand, previewAuxCommand, runAuxAction } from '../src/main/flasher/flasher-registry.js';
+import { findPython } from '../src/main/flasher/base-flasher.js';
 import { parseSwdProbesOutput } from '../src/main/serial-scanner.js';
 
 test('清洁室自研 Python 引擎脚本均存在', () => {
@@ -160,4 +164,128 @@ test('安全与代码健壮性回归: app.js 无 innerHTML 插值且无残留 un
   const avrJs = fs.readFileSync(new URL('../src/main/flasher/avr-flasher.js', import.meta.url), 'utf8');
   assert.equal(wchJs.includes('this.wchispPath'), false);
   assert.equal(avrJs.includes('this.avrdudePath'), false);
+});
+
+test('Read 参数构造: 支持的 4 种模式与 stm32-swd Windows 路径引号规范化', () => {
+  assert.deepEqual(
+    buildSwdReadArgs({
+      target: 'stm32f103rc',
+      probeId: 'DAP001',
+      address: '0x08000000',
+      length: 65536,
+      outFile: 'D:\\backup dir\\stm32 dump.bin',
+    }),
+    ['-m', 'pyocd', 'cmd', '-t', 'stm32f103rc', '-u', 'DAP001', '-c', 'savemem 0x08000000 65536 "D:/backup dir/stm32 dump.bin"']
+  );
+
+  assert.deepEqual(
+    buildIspReadArgs({
+      port: 'COM3',
+      baud: 115200,
+      address: '0x08000000',
+      length: 4096,
+      outFile: 'D:\\dump\\isp.bin',
+    }),
+    [STM32_ISP_SCRIPT, '-p', 'COM3', '-b', '115200', '-a', '0x08000000', '--read', 'D:\\dump\\isp.bin', '--length', '4096']
+  );
+
+  assert.deepEqual(
+    buildEspReadArgs({
+      chip: 'esp32s3',
+      port: 'COM4',
+      baud: 460800,
+      address: '0x1000',
+      length: 8192,
+      outFile: 'D:\\dump\\esp.bin',
+    }),
+    ['-m', 'esptool', '--chip', 'esp32s3', '--port', 'COM4', '--baud', '460800', '--before', 'default-reset', '--after', 'hard-reset', 'read-flash', '0x1000', '8192', 'D:\\dump\\esp.bin']
+  );
+
+  assert.deepEqual(
+    buildAvrReadArgs({
+      part: 'm328p',
+      programmer: 'arduino',
+      port: 'COM5',
+      baud: 115200,
+      length: 32768,
+      outFile: 'D:\\dump\\avr.bin',
+    }),
+    [AVR_STK500_SCRIPT, '-p', 'm328p', '-c', 'arduino', '-P', 'COM5', '-b', '115200', '--read', 'D:\\dump\\avr.bin', '--length', '32768']
+  );
+});
+
+test('MODES_META capabilities 与 c51/wch readFlash 显式拒绝', async () => {
+  const byMode = Object.fromEntries(MODES_META.map((m) => [m.mode, m.capabilities]));
+  assert.deepEqual(byMode['c51'], { flash: true, info: true, erase: true, read: false });
+  assert.deepEqual(byMode['wch'], { flash: true, info: true, erase: true, read: false });
+  assert.deepEqual(byMode['stm32-swd'], { flash: true, info: true, erase: true, read: true });
+  assert.deepEqual(byMode['stm32-isp'], { flash: true, info: true, erase: true, read: true });
+  assert.deepEqual(byMode['esp'], { flash: true, info: true, erase: true, read: true });
+  assert.deepEqual(byMode['avr'], { flash: true, info: true, erase: true, read: true });
+
+  await assert.rejects(() => new StcFlasher().readFlash(), /不支持读取\/备份 Flash/);
+  await assert.rejects(() => new WchFlasher().readFlash(), /不支持读取\/备份 Flash/);
+});
+
+test('previewReadCommand, previewAuxCommand 与 runAuxAction dryRun 覆盖全部 6 种模式', async () => {
+  const configs = {
+    'c51': { mode: 'c51', port: 'COM3', protocol: 'stc15' },
+    'stm32-swd': { mode: 'stm32-swd', target: 'stm32f103rc', outFile: 'D:\\tmp\\swd.bin' },
+    'stm32-isp': { mode: 'stm32-isp', port: 'COM3', outFile: 'D:\\tmp\\isp.bin' },
+    'esp': { mode: 'esp', port: 'COM4', chip: 'esp32', outFile: 'D:\\tmp\\esp.bin' },
+    'wch': { mode: 'wch', transport: 'usb' },
+    'avr': { mode: 'avr', port: 'COM5', part: 'm328p', outFile: 'D:\\tmp\\avr.bin' },
+  };
+
+  for (const [mode, cfg] of Object.entries(configs)) {
+    for (const action of ['info', 'erase']) {
+      const preview = previewAuxCommand(action, cfg);
+      assert.equal(preview.action, action);
+      assert.equal(preview.mode, mode);
+      assert.ok(preview.executable);
+      assert.equal(Array.isArray(preview.args), true);
+
+      const dry = await runAuxAction(action, { ...cfg, dryRun: true });
+      assert.equal(dry.ok, true);
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.action, action);
+      assert.equal(dry.mode, mode);
+    }
+
+    if (mode === 'c51' || mode === 'wch') {
+      assert.throws(() => previewReadCommand(cfg), /不支持读取\/备份 Flash/);
+      assert.throws(() => previewAuxCommand('read', cfg), /不支持读取\/备份 Flash/);
+      await assert.rejects(() => runAuxAction('read', { ...cfg, dryRun: true }), /不支持读取\/备份 Flash/);
+    } else {
+      const readPrev = previewReadCommand(cfg);
+      assert.ok(readPrev.executable);
+      assert.equal(Array.isArray(readPrev.args), true);
+      const auxPrev = previewAuxCommand('read', cfg);
+      assert.equal(auxPrev.action, 'read');
+      const dryRead = await runAuxAction('read', { ...cfg, dryRun: true });
+      assert.equal(dryRead.ok, true);
+      assert.equal(dryRead.dryRun, true);
+      assert.equal(dryRead.action, 'read');
+    }
+  }
+});
+
+test('自研 Python 引擎 --help 包含 R3 新参数选项', () => {
+  const python = findPython();
+
+  const stm32Help = execFileSync(python, [STM32_ISP_SCRIPT, '--help'], { encoding: 'utf8', windowsHide: true });
+  assert.match(stm32Help, /--info-only/);
+  assert.match(stm32Help, /--erase-only/);
+  assert.match(stm32Help, /--read/);
+  assert.match(stm32Help, /--length/);
+
+  const wchHelp = execFileSync(python, [WCH_ISP_SCRIPT, '--help'], { encoding: 'utf8', windowsHide: true });
+  assert.match(wchHelp, /--sectors/);
+  assert.match(wchHelp, /erase/);
+
+  const avrHelp = execFileSync(python, [AVR_STK500_SCRIPT, '--help'], { encoding: 'utf8', windowsHide: true });
+  assert.match(avrHelp, /--info-only/);
+  assert.match(avrHelp, /--erase/);
+  assert.match(avrHelp, /--read/);
+  assert.match(avrHelp, /--length/);
 });

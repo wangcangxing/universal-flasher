@@ -48,6 +48,24 @@ export function buildAvrEraseArgs(opts = {}) {
   return [...buildAvrCommonArgs(opts), '--erase'];
 }
 
+export function buildAvrReadArgs({
+  part = 'm328p',
+  programmer = 'arduino',
+  port,
+  baud = 115200,
+  length = 32768,
+  outFile,
+  filePath,
+} = {}) {
+  const len = Number(length ?? 32768);
+  const out = outFile || filePath || 'flash-backup.bin';
+  return [
+    ...buildAvrCommonArgs({ part, programmer, port, baud }),
+    '--read', out,
+    '--length', String(len),
+  ];
+}
+
 /**
  * 解析 avrdude 进度条输出（纯函数，便于单测）。
  * 典型行：`Writing | ################################################## | 100% 0.85s`
@@ -192,5 +210,33 @@ export class AvrFlasher extends BaseFlasher {
       successLog: '✓ AVR Flash 擦除成功',
       errorPrefix: 'AVR 擦除失败',
     });
+  }
+
+  async readFlash({
+    part = 'm328p',
+    programmer = 'arduino',
+    port,
+    baud = 115200,
+    length = 32768,
+    outFile,
+    filePath,
+  } = {}) {
+    if (SERIAL_PROGRAMMERS.has(programmer) && !port) {
+      throw new Error(`编程器 ${programmer} 需要选择串口（COM口）！`);
+    }
+    const out = outFile || filePath;
+    if (!out) throw new Error('未指定备份输出文件路径 (outFile)！');
+    const len = Number(length ?? 32768);
+    if (!Number.isFinite(len) || len <= 0) throw new Error('读取长度 length 必须大于 0！');
+    return this.runCommand(
+      buildAvrReadArgs({ part, programmer, port, baud, length: len, outFile: out }),
+      {
+        startStatus: '正在备份 AVR Flash...',
+        startLog: `读取 AVR Flash | 型号: ${part} | 编程器: ${programmer} | 长度: ${len} bytes | 输出: ${out}`,
+        successStatus: 'AVR Flash 备份完成',
+        successLog: `✓ AVR Flash 已备份至 ${out}`,
+        errorPrefix: 'AVR 读取失败',
+      }
+    );
   }
 }

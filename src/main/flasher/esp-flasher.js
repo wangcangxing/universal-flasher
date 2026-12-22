@@ -42,6 +42,30 @@ export function buildEspEraseArgs(opts) {
   return [...buildEspCommonArgs(opts), 'erase-flash'];
 }
 
+export function buildEspReadArgs({
+  chip = 'auto',
+  port,
+  baud = 460800,
+  before = 'default-reset',
+  after = 'hard-reset',
+  address = '0x0',
+  baseAddress,
+  length = 65536,
+  outFile,
+  filePath,
+} = {}) {
+  const addr = address || baseAddress || '0x0';
+  const len = Number(length ?? 65536);
+  const out = outFile || filePath || 'flash-backup.bin';
+  return [
+    ...buildEspCommonArgs({ chip, port, baud, before, after }),
+    'read-flash',
+    String(addr),
+    String(len),
+    out,
+  ];
+}
+
 /**
  * 解析 esptool 实时输出中的烧录进度百分比（纯函数，便于单测）。
  * 典型行：`Writing at 0x00010000... (25 %)` 或 `Writing at 0x00014000 [==>   ] 35.0%`
@@ -193,5 +217,35 @@ export class EspFlasher extends BaseFlasher {
       successLog: '✓ ESP 整片 Flash 擦除成功',
       errorPrefix: 'esptool 擦除失败',
     });
+  }
+
+  async readFlash({
+    chip = 'auto',
+    port,
+    baud = 460800,
+    before = 'default-reset',
+    after = 'hard-reset',
+    address = '0x0',
+    baseAddress,
+    length = 65536,
+    outFile,
+    filePath,
+  } = {}) {
+    if (!port) throw new Error('未选择串口（COM口）！');
+    const out = outFile || filePath;
+    if (!out) throw new Error('未指定备份输出文件路径 (outFile)！');
+    const len = Number(length ?? 65536);
+    if (!Number.isFinite(len) || len <= 0) throw new Error('读取长度 length 必须大于 0！');
+    const addr = address || baseAddress || '0x0';
+    return this.runCommand(
+      buildEspReadArgs({ chip, port, baud, before, after, address: addr, baseAddress, length: len, outFile: out }),
+      {
+        startStatus: '正在通过 esptool 备份 ESP Flash...',
+        startLog: `读取 ESP Flash | 芯片: ${chip} | 串口: ${port} | 地址: ${addr} | 长度: ${len} bytes | 输出: ${out}`,
+        successStatus: 'ESP Flash 备份完成',
+        successLog: `✓ ESP Flash 已备份至 ${out}`,
+        errorPrefix: 'esptool 读取失败',
+      }
+    );
   }
 }

@@ -206,4 +206,8 @@ export class StcFlasher extends BaseFlasher {
       errorPrefix: 'STC Flash 擦除失败',
     });
   }
+
+  async readFlash() {
+    throw new Error('STC 8051 / 沁恒 WCH ISP 协议不支持读取/备份 Flash（硬件 Bootloader 未提供读出指令）。');
+  }
 }

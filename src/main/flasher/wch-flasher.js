@@ -200,4 +200,8 @@ export class WchFlasher extends BaseFlasher {
       errorPrefix: 'wchisp 擦除失败',
     });
   }
+
+  async readFlash() {
+    throw new Error('STC 8051 / 沁恒 WCH ISP 协议不支持读取/备份 Flash（硬件 ISP 仅支持擦除、编程与校验）。');
+  }
 }

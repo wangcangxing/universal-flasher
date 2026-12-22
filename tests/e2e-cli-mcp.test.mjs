@@ -78,6 +78,41 @@ test('CLI info 和 erase --dry-run --json 覆盖全部 6 种芯片模式', () =>
   }
 });
 
+test('CLI read --dry-run --json 覆盖支持的 4 种模式并拒绝 c51/wch', () => {
+  const supported = [
+    ['--mode', 'stm32-swd', '--target', 'stm32f103rc', '--out', 'D:\\tmp\\swd.bin', '--length', '0x1000'],
+    ['--mode', 'stm32-isp', '--port', 'COM3', '--out', 'D:\\tmp\\isp.bin', '--length', '4096'],
+    ['--mode', 'esp', '--port', 'COM4', '--target', 'esp32s3', '--address', '0x1000', '--out', 'D:\\tmp\\esp.bin'],
+    ['--mode', 'avr', '--port', 'COM5', '--programmer', 'arduino', '--target', 'm328p', '--out', 'D:\\tmp\\avr.bin'],
+  ];
+
+  for (const args of supported) {
+    const out = execFileSync(process.execPath, [CLI_PATH, 'read', ...args, '--dry-run', '--json'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.dryRun, true);
+    assert.equal(parsed.action, 'read');
+    assert.ok(parsed.executable);
+    assert.equal(Array.isArray(parsed.args), true);
+  }
+
+  for (const unsupported of [
+    ['--mode', 'c51', '--port', 'COM3'],
+    ['--mode', 'wch', '--transport', 'usb'],
+  ]) {
+    assert.throws(
+      () => execFileSync(process.execPath, [CLI_PATH, 'read', ...unsupported, '--dry-run', '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+      /不支持读取\/备份 Flash/
+    );
+  }
+});
+
 test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async () => {
   const child = spawn(process.execPath, [MCP_PATH], {
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -121,7 +156,7 @@ test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async 
     const listRes = await rpc(2, 'tools/list');
     assert.deepEqual(
       listRes.result.tools.map((t) => t.name),
-      ['list_flasher_modes', 'check_environment', 'scan_serial_ports', 'scan_swd_probes', 'flash_firmware', 'probe_chip_info', 'erase_flash', 'run_flash_recipe', 'inspect_firmware']
+      ['list_flasher_modes', 'check_environment', 'scan_serial_ports', 'scan_swd_probes', 'flash_firmware', 'probe_chip_info', 'erase_flash', 'chip_action', 'run_flash_recipe', 'inspect_firmware']
     );
 
     const callModes = await rpc(3, 'tools/call', { name: 'list_flasher_modes', arguments: {} });
@@ -175,6 +210,47 @@ test('MCP Server stdio 全流程握手、列举工具与 dry-run 调用', async 
     assert.equal(recipeParsed.dryRun, true);
     assert.equal(recipeParsed.ok, false);
     assert.match(recipeParsed.results[0].error, /不存在/);
+
+    const callChipInfo = await rpc(9, 'tools/call', {
+      name: 'chip_action',
+      arguments: { action: 'info', mode: 'stm32-isp', port: 'COM3', dryRun: true },
+    });
+    const chipInfoParsed = JSON.parse(callChipInfo.result.content[0].text);
+    assert.equal(chipInfoParsed.dryRun, true);
+    assert.equal(chipInfoParsed.action, 'info');
+    assert.ok(chipInfoParsed.args.includes('--info'));
+
+    const callChipErase = await rpc(10, 'tools/call', {
+      name: 'chip_action',
+      arguments: { action: 'erase', mode: 'wch', transport: 'usb', dryRun: true },
+    });
+    const chipEraseParsed = JSON.parse(callChipErase.result.content[0].text);
+    assert.equal(chipEraseParsed.dryRun, true);
+    assert.equal(chipEraseParsed.action, 'erase');
+    assert.ok(chipEraseParsed.args.includes('erase'));
+
+    const callChipRead = await rpc(11, 'tools/call', {
+      name: 'chip_action',
+      arguments: {
+        action: 'read',
+        mode: 'stm32-swd',
+        target: 'stm32f103rc',
+        outFile: 'D:\\tmp\\backup.bin',
+        length: 65536,
+        dryRun: true,
+      },
+    });
+    const chipReadParsed = JSON.parse(callChipRead.result.content[0].text);
+    assert.equal(chipReadParsed.dryRun, true);
+    assert.equal(chipReadParsed.action, 'read');
+    assert.ok(chipReadParsed.args.some((a) => a.includes('savemem 0x08000000 65536')));
+
+    const callChipReadUnsupported = await rpc(12, 'tools/call', {
+      name: 'chip_action',
+      arguments: { action: 'read', mode: 'c51', port: 'COM3', dryRun: true },
+    });
+    assert.equal(callChipReadUnsupported.result.isError, true);
+    assert.match(callChipReadUnsupported.result.content[0].text, /不支持读取\/备份 Flash/);
   } finally {
     child.kill();
   }

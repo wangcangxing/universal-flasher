@@ -5,6 +5,7 @@ Licensed under PolyForm Noncommercial License 1.0.0 as part of Universal MCU Fla
 """
 
 import argparse
+import os
 import sys
 import time
 import serial
@@ -120,8 +121,10 @@ def main():
     parser.add_argument("-c", "--programmer", default="arduino")
     parser.add_argument("-P", "--port", help="Serial port")
     parser.add_argument("-b", "--baud", type=int, default=115200)
-    parser.add_argument("--info", action="store_true", help="Read device signature only")
+    parser.add_argument("--info", "--info-only", dest="info_only", action="store_true", help="Read device signature only")
     parser.add_argument("--erase", action="store_true", help="Chip erase only")
+    parser.add_argument("--read", help="Read flash memory to output binary file")
+    parser.add_argument("--length", type=lambda s: int(s, 0), default=32768, help="Bytes to read for --read (default 32768)")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
 
@@ -129,13 +132,17 @@ def main():
         raise RuntimeError("USBasp hardware programmer requires external avrdude; select arduino/stk500v1 for built-in STK500v1 engine.")
     if not args.port:
         parser.error("--port is required")
-    if not args.info and not args.erase and not args.file:
-        parser.error("firmware file is required unless --info or --erase is specified")
+    if args.read is not None and not args.read.strip():
+        parser.error("--read output file path must not be empty")
+    if args.length <= 0:
+        parser.error("--length must be > 0")
+    if not args.info_only and not args.erase and not args.read and not args.file:
+        parser.error("firmware file is required unless --info-only, --erase, or --read is specified")
 
     part_info = AVR_PARTS.get(args.part, AVR_PARTS["m328p"])
     page_size = part_info["page_size"]
     fw = b""
-    if not args.info and not args.erase:
+    if not args.info_only and not args.erase and not args.read:
         fw = load_avr_flash(args.file)
         if len(fw) == 0:
             raise RuntimeError("Firmware file is empty")
@@ -148,7 +155,7 @@ def main():
         print(f"Device signature = 0x{sig.hex()}", flush=True)
         print(f"Part: {part_info['name']}", flush=True)
 
-        if args.info:
+        if args.info_only:
             return
 
         client.enter_progmode()
@@ -157,6 +164,24 @@ def main():
             client.chip_erase()
             client.leave_progmode()
             print("Erase done", flush=True)
+            return
+
+        if args.read:
+            total = args.length
+            buf = bytearray()
+            for offset in range(0, total, page_size):
+                chunk_len = min(page_size, total - offset)
+                client.load_address(offset)
+                buf.extend(client.read_page(chunk_len))
+                pct = int(min(total, offset + chunk_len) * 100 / total)
+                print(f"Reading | {'#' * (pct // 2):50s} | {pct}%", flush=True)
+            client.leave_progmode()
+            out_dir = os.path.dirname(os.path.abspath(args.read))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            with open(args.read, "wb") as f:
+                f.write(buf)
+            print(f"Read {len(buf)} bytes to {args.read}", flush=True)
             return
 
         total = len(fw)

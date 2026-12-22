@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { getSerialPorts, getSwdProbes } from '../main/serial-scanner.js';
-import { MODES_META, createFlasher, previewFlashCommand, previewInfoCommand, previewEraseCommand } from '../main/flasher/flasher-registry.js';
+import { MODES_META, createFlasher, previewFlashCommand, previewAuxCommand, runAuxAction } from '../main/flasher/flasher-registry.js';
 import { runBatchRecipe } from '../main/flasher/batch-flasher.js';
 import { inspectFirmwareFile } from '../main/flasher/firmware-parser.js';
 import { diffFirmwareFiles } from '../main/flasher/bin-diff.js';
@@ -25,16 +25,19 @@ function printHelp() {
   scan-probes                 扫描已连接的 SWD 仿真器探针
   info                        探测目标芯片信息 / 签名 / Flash ID
   erase                       擦除目标芯片 Flash
+  read                        读取并备份目标芯片 Flash 到二进制文件
   flash                       烧录固件到目标单片机
   batch                       按 JSON 配方批量烧录并校验 SHA-256
   inspect-firmware <file>     解析 .hex/.bin 固件地址范围、校验和与 SHA-256
   diff <oldFile> <newFile>    对比两份固件的变更字节与脏页分布
 
-烧录/探测/擦除选项 (flash / info / erase / batch / diff):
+烧录/探测/擦除/备份选项 (flash / info / erase / read / batch / diff):
   --page-size <bytes>         diff 扇区/页大小 (默认 1024)
   --recipe, -r <path>         批量烧录配方 JSON 文件路径 (batch 命令必填)
   --mode, -m <mode>           烧录模式: c51 | stm32-swd | stm32-isp | esp | wch | avr
   --file, -f <path>           固件文件路径 (.hex / .bin)
+  --out, -o <path>            备份输出文件路径 (.bin，read 命令使用)
+  --length, -l <bytes>        读取 Flash 字节长度 (支持十进制或 0x 十六进制，read 命令可选)
   --port, -p <port>           串口名称 (如 COM3)
   --baud, -b <baud>           波特率 (如 115200 / 460800)
   --target, -t <target>       芯片型号/协议/系列 (如 stm32f103rc / esp32s3 / m328p / stc15 / F1)
@@ -73,6 +76,8 @@ async function main() {
     options: {
       mode: { type: 'string', short: 'm' },
       file: { type: 'string', short: 'f' },
+      out: { type: 'string', short: 'o' },
+      length: { type: 'string', short: 'l' },
       port: { type: 'string', short: 'p' },
       baud: { type: 'string', short: 'b' },
       target: { type: 'string', short: 't' },
@@ -147,11 +152,26 @@ async function main() {
     return;
   }
 
-  if (command === 'flash' || command === 'info' || command === 'erase') {
+  if (command === 'flash' || command === 'info' || command === 'erase' || command === 'read') {
     const mode = values.mode;
+    let parsedLength;
+    if (values.length !== undefined) {
+      parsedLength = Number(values.length);
+      if (!Number.isFinite(parsedLength) || parsedLength <= 0) {
+        throw new Error('--length 必须为大于 0 的数字或十六进制数');
+      }
+    }
+    if (command === 'read' && !values['dry-run'] && !values.out) {
+      throw new Error('read 命令需要提供 --out <path>');
+    }
+
     const config = {
       mode,
       filePath: values.file,
+      outFile: command === 'read'
+        ? (values.out || values.file || (values['dry-run'] ? 'flash-backup.bin' : undefined))
+        : values.out,
+      length: parsedLength,
       port: values.port,
       baud: values.baud ? Number(values.baud) : undefined,
       protocol: values.target,
@@ -169,15 +189,41 @@ async function main() {
       probeId: values.probe,
     };
 
-    const previewers = {
-      flash: previewFlashCommand,
-      info: previewInfoCommand,
-      erase: previewEraseCommand,
-    };
+    if (command === 'flash') {
+      if (values['dry-run']) {
+        const cmd = previewFlashCommand(config);
+        outputResult(asJson, { dryRun: true, action: 'flash', mode, ...cmd }, (res) => {
+          console.log(`[dry-run] action=${res.action} mode=${res.mode}`);
+          console.log(`可执行文件: ${res.executable}`);
+          console.log(`参数列表: ${res.args.join(' ')}`);
+        });
+        return;
+      }
+
+      const flasher = createFlasher(mode);
+      const logs = [];
+      flasher.on('log', ({ text, level }) => {
+        logs.push({ level, text });
+        if (!asJson) {
+          console.log(`[${level}] ${text}`);
+        }
+      });
+      flasher.on('progress', ({ percent, detail }) => {
+        if (!asJson) {
+          console.log(`[progress ${percent}%] ${detail}`);
+        }
+      });
+
+      const result = await flasher.flash(config);
+      outputResult(asJson, { ...result, action: 'flash', mode, logs }, (res) => {
+        console.log(res.success ? 'flash 完成。' : 'flash 未完成。');
+      });
+      return;
+    }
 
     if (values['dry-run']) {
-      const cmd = previewers[command](config);
-      outputResult(asJson, { dryRun: true, action: command, mode, ...cmd }, (res) => {
+      const cmd = previewAuxCommand(command, config);
+      outputResult(asJson, { dryRun: true, ...cmd }, (res) => {
         console.log(`[dry-run] action=${res.action} mode=${res.mode}`);
         console.log(`可执行文件: ${res.executable}`);
         console.log(`参数列表: ${res.args.join(' ')}`);
@@ -185,26 +231,23 @@ async function main() {
       return;
     }
 
-    const flasher = createFlasher(mode);
     const logs = [];
-    flasher.on('log', ({ text, level }) => {
-      logs.push({ level, text });
-      if (!asJson) {
-        console.log(`[${level}] ${text}`);
-      }
+    const result = await runAuxAction(command, {
+      ...config,
+      dryRun: false,
+      onLog: ({ text, level }) => {
+        logs.push({ level, text });
+        if (!asJson) {
+          console.log(`[${level}] ${text}`);
+        }
+      },
+      onProgress: ({ percent, detail }) => {
+        if (!asJson) {
+          console.log(`[progress ${percent}%] ${detail}`);
+        }
+      },
     });
-    flasher.on('progress', ({ percent, detail }) => {
-      if (!asJson) {
-        console.log(`[progress ${percent}%] ${detail}`);
-      }
-    });
-
-    const result = command === 'info'
-      ? await flasher.probeInfo(config)
-      : command === 'erase'
-        ? await flasher.erase(config)
-        : await flasher.flash(config);
-    outputResult(asJson, { ...result, action: command, mode, logs }, (res) => {
+    outputResult(asJson, { ...result, logs }, (res) => {
       console.log(res.success ? `${command} 完成。` : `${command} 未完成。`);
     });
     return;

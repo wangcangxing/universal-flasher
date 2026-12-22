@@ -1,9 +1,9 @@
 import { StcFlasher, buildStcArgs, buildStcInfoArgs, buildStcEraseArgs } from './stc-flasher.js';
-import { Stm32SwdFlasher, buildSwdArgs, buildSwdInfoArgs, buildSwdEraseArgs } from './stm32-swd-flasher.js';
-import { Stm32IspFlasher, buildIspArgs, buildIspInfoArgs, buildIspEraseArgs } from './stm32-isp-flasher.js';
-import { EspFlasher, buildEspArgs, buildEspInfoArgs, buildEspEraseArgs } from './esp-flasher.js';
+import { Stm32SwdFlasher, buildSwdArgs, buildSwdInfoArgs, buildSwdEraseArgs, buildSwdReadArgs } from './stm32-swd-flasher.js';
+import { Stm32IspFlasher, buildIspArgs, buildIspInfoArgs, buildIspEraseArgs, buildIspReadArgs } from './stm32-isp-flasher.js';
+import { EspFlasher, buildEspArgs, buildEspInfoArgs, buildEspEraseArgs, buildEspReadArgs } from './esp-flasher.js';
 import { WchFlasher, buildWchArgs, buildWchInfoArgs, buildWchEraseArgs } from './wch-flasher.js';
-import { AvrFlasher, buildAvrArgs, buildAvrInfoArgs, buildAvrEraseArgs } from './avr-flasher.js';
+import { AvrFlasher, buildAvrArgs, buildAvrInfoArgs, buildAvrEraseArgs, buildAvrReadArgs } from './avr-flasher.js';
 
 export const FLASHER_MAP = {
   'c51': StcFlasher,
@@ -21,6 +21,7 @@ export const MODES_META = [
     engine: 'stcgal (MIT)',
     requiredParams: ['port', 'filePath'],
     optionalParams: ['baud', 'protocol', 'handshake', 'trim', 'eepromFile'],
+    capabilities: { flash: true, info: true, erase: true, read: false },
   },
   {
     mode: 'stm32-swd',
@@ -28,6 +29,7 @@ export const MODES_META = [
     engine: 'pyocd (Apache-2.0)',
     requiredParams: ['filePath'],
     optionalParams: ['target', 'probeId', 'baseAddress'],
+    capabilities: { flash: true, info: true, erase: true, read: true },
   },
   {
     mode: 'stm32-isp',
@@ -35,6 +37,7 @@ export const MODES_META = [
     engine: '内置 AN3155 (PolyForm-Noncommercial)',
     requiredParams: ['port', 'filePath'],
     optionalParams: ['baud', 'family', 'swapRtsDtr', 'resetActiveHigh', 'boot0ActiveLow'],
+    capabilities: { flash: true, info: true, erase: true, read: true },
   },
   {
     mode: 'esp',
@@ -42,6 +45,7 @@ export const MODES_META = [
     engine: 'esptool (外部 GPL-2.0-or-later)',
     requiredParams: ['port', 'filePath'],
     optionalParams: ['chip', 'baud', 'address', 'before', 'after'],
+    capabilities: { flash: true, info: true, erase: true, read: true },
   },
   {
     mode: 'wch',
@@ -49,6 +53,7 @@ export const MODES_META = [
     engine: '内置 WCH ISP (PolyForm-Noncommercial)',
     requiredParams: ['filePath'],
     optionalParams: ['transport', 'port', 'baud', 'noVerify', 'noReset'],
+    capabilities: { flash: true, info: true, erase: true, read: false },
   },
   {
     mode: 'avr',
@@ -56,6 +61,7 @@ export const MODES_META = [
     engine: '内置 STK500v1 (PolyForm-Noncommercial)',
     requiredParams: ['filePath'],
     optionalParams: ['part', 'programmer', 'port', 'baud'],
+    capabilities: { flash: true, info: true, erase: true, read: true },
   },
 ];
 
@@ -69,12 +75,14 @@ export function createFlasher(mode) {
 
 const BUILDERS_BY_MODE = {
   'c51': { flash: buildStcArgs, info: buildStcInfoArgs, erase: buildStcEraseArgs },
-  'stm32-swd': { flash: buildSwdArgs, info: buildSwdInfoArgs, erase: buildSwdEraseArgs },
-  'stm32-isp': { flash: buildIspArgs, info: buildIspInfoArgs, erase: buildIspEraseArgs },
-  'esp': { flash: buildEspArgs, info: buildEspInfoArgs, erase: buildEspEraseArgs },
+  'stm32-swd': { flash: buildSwdArgs, info: buildSwdInfoArgs, erase: buildSwdEraseArgs, read: buildSwdReadArgs },
+  'stm32-isp': { flash: buildIspArgs, info: buildIspInfoArgs, erase: buildIspEraseArgs, read: buildIspReadArgs },
+  'esp': { flash: buildEspArgs, info: buildEspInfoArgs, erase: buildEspEraseArgs, read: buildEspReadArgs },
   'wch': { flash: buildWchArgs, info: buildWchInfoArgs, erase: buildWchEraseArgs },
-  'avr': { flash: buildAvrArgs, info: buildAvrInfoArgs, erase: buildAvrEraseArgs },
+  'avr': { flash: buildAvrArgs, info: buildAvrInfoArgs, erase: buildAvrEraseArgs, read: buildAvrReadArgs },
 };
+
+const AUX_ACTIONS = new Set(['info', 'erase', 'read']);
 
 function validateConnectionParams(mode, params) {
   if ((mode === 'c51' || mode === 'stm32-isp' || mode === 'esp') && !params.port) {
@@ -91,15 +99,37 @@ function validateConnectionParams(mode, params) {
   }
 }
 
-function previewCommand(action, config) {
+function assertReadSupported(mode) {
+  if (mode === 'c51' || mode === 'wch') {
+    throw new Error('STC 8051 / 沁恒 WCH ISP 协议不支持读取/备份 Flash');
+  }
+}
+
+function previewCommand(action, config = {}) {
   const { mode, ...params } = config;
   const flasher = createFlasher(mode);
+  if (action === 'read') {
+    assertReadSupported(mode);
+  }
   const builder = BUILDERS_BY_MODE[mode]?.[action];
   if (!builder) throw new Error(`未知模式或操作: ${mode}/${action}`);
 
   validateConnectionParams(mode, params);
   if (action === 'flash' && !params.filePath) {
     throw new Error('需要提供固件路径 filePath');
+  }
+  if (action === 'read') {
+    if (params.length !== undefined) {
+      const len = Number(params.length);
+      if (!Number.isFinite(len) || len <= 0) {
+        throw new Error('读取长度 length 必须大于 0');
+      }
+    }
+    const effectiveParams = {
+      ...params,
+      outFile: params.outFile || params.filePath || 'flash-backup.bin',
+    };
+    return { executable: flasher.pythonPath, args: builder(effectiveParams) };
   }
   return { executable: flasher.pythonPath, args: builder(params) };
 }
@@ -119,4 +149,68 @@ export function previewInfoCommand(config) {
 
 export function previewEraseCommand(config) {
   return previewCommand('erase', config);
+}
+
+export function previewReadCommand(config) {
+  return previewCommand('read', config);
+}
+
+export function previewAuxCommand(action, config = {}) {
+  if (!AUX_ACTIONS.has(action)) {
+    throw new Error(`不支持的辅助操作: ${action}（仅支持 info / erase / read）`);
+  }
+  const res = previewCommand(action, config);
+  return { ...res, action, mode: config.mode };
+}
+
+export async function runAuxAction(action, config = {}) {
+  if (!AUX_ACTIONS.has(action)) {
+    throw new Error(`不支持的辅助操作: ${action}（仅支持 info / erase / read）`);
+  }
+  if (config.dryRun) {
+    const preview = previewAuxCommand(action, config);
+    return {
+      ok: true,
+      dryRun: true,
+      action,
+      mode: config.mode,
+      executable: preview.executable,
+      args: preview.args,
+    };
+  }
+
+  const { mode, onLog, onProgress, onStatus, ...params } = config;
+  const flasher = createFlasher(mode);
+  if (action === 'read') {
+    assertReadSupported(mode);
+  }
+  validateConnectionParams(mode, params);
+  if (action === 'read') {
+    if (!params.outFile && !params.filePath) {
+      throw new Error('read 操作需要提供输出文件路径 outFile');
+    }
+    if (params.length !== undefined) {
+      const len = Number(params.length);
+      if (!Number.isFinite(len) || len <= 0) {
+        throw new Error('读取长度 length 必须大于 0');
+      }
+    }
+  }
+
+  if (typeof onLog === 'function') flasher.on('log', onLog);
+  if (typeof onProgress === 'function') flasher.on('progress', onProgress);
+  if (typeof onStatus === 'function') flasher.on('status', onStatus);
+
+  const res = action === 'info'
+    ? await flasher.probeInfo(params)
+    : action === 'erase'
+      ? await flasher.erase(params)
+      : await flasher.readFlash(params);
+
+  return {
+    ok: Boolean(res?.success),
+    ...res,
+    action,
+    mode,
+  };
 }

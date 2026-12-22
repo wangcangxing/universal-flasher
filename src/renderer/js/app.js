@@ -2,6 +2,7 @@
 let currentMode = 'c51';
 let selectedFilePath = '';
 let isFlashing = false;
+let isMonitorRunning = false;
 
 // DOM 元素
 const tabBtns = document.querySelectorAll('.tab-btn');
@@ -34,6 +35,7 @@ const statusDot = document.querySelector('.status-dot');
 const startFlashBtn = document.getElementById('startFlashBtn');
 const probeInfoBtn = document.getElementById('probeInfoBtn');
 const eraseFlashBtn = document.getElementById('eraseFlashBtn');
+const readFlashBtn = document.getElementById('readFlashBtn');
 const cancelFlashBtn = document.getElementById('cancelFlashBtn');
 const clearLogBtn = document.getElementById('clearLogBtn');
 let lastPortSignature = null;
@@ -41,6 +43,17 @@ let portPollTimer = null;
 let isScanningPorts = false;
 const logTerminal = document.getElementById('logTerminal');
 const autoScrollCheck = document.getElementById('autoScrollCheck');
+const tabConsoleBtn = document.getElementById('tabConsoleBtn');
+const tabMonitorBtn = document.getElementById('tabMonitorBtn');
+const serialMonitorPane = document.getElementById('serialMonitorPane');
+const monitorBaudSelect = document.getElementById('monitorBaudSelect');
+const monitorToggleBtn = document.getElementById('monitorToggleBtn');
+const monitorClearBtn = document.getElementById('monitorClearBtn');
+const monitorStatusBadge = document.getElementById('monitorStatusBadge');
+const monitorTerminal = document.getElementById('monitorTerminal');
+const monitorInput = document.getElementById('monitorInput');
+const monitorLineEnding = document.getElementById('monitorLineEnding');
+const monitorSendBtn = document.getElementById('monitorSendBtn');
 
 // STM32 高级参数（仅在 stm32 模式显示）
 const advancedGroup = document.getElementById('advancedGroup');
@@ -347,6 +360,8 @@ function switchMode(mode) {
     scanProbes();
   }
 
+  updateReadFlashButtonState(isFlashing);
+
   appendLog(`已切换至: ${tabBtns.length ? document.querySelector(`.tab-btn[data-mode="${mode}"]`).textContent.trim() : mode}`, 'info');
 }
 
@@ -417,7 +432,7 @@ async function scanPorts({ quiet = false } = {}) {
 function startPortHotPlugPolling() {
   if (portPollTimer) clearInterval(portPollTimer);
   portPollTimer = setInterval(() => {
-    if (isFlashing || document.hidden || !isPortVisibleForCurrentMode()) return;
+    if (isFlashing || isMonitorRunning || document.hidden || !isPortVisibleForCurrentMode()) return;
     scanPorts({ quiet: true });
   }, 3000);
 }
@@ -506,12 +521,22 @@ function updateProgress(percent, text = '') {
   }
 }
 
+function updateReadFlashButtonState(busy = isFlashing) {
+  if (!readFlashBtn) return;
+  const unsupported = currentMode === 'c51' || currentMode === 'wch';
+  readFlashBtn.disabled = busy || unsupported;
+  readFlashBtn.title = unsupported
+    ? 'STC 8051 / 沁恒 WCH ISP 协议不支持读取/备份 Flash'
+    : '读取/备份目标芯片 Flash 到 .bin 文件';
+}
+
 // 状态切换 (就绪 / 烧录中 / 完成)
 function setFlashingState(busy) {
   isFlashing = busy;
   startFlashBtn.disabled = busy;
   if (probeInfoBtn) probeInfoBtn.disabled = busy;
   if (eraseFlashBtn) eraseFlashBtn.disabled = busy;
+  updateReadFlashButtonState(busy);
   cancelFlashBtn.disabled = !busy;
 
   if (busy) {
@@ -641,6 +666,131 @@ async function handleEraseFlash() {
   if (isFlashing) return;
   if (!confirm('确认要擦除目标芯片 Flash 吗？此操作将清空芯片内现有程序！')) return;
   return runDeviceAction('erase', (cfg) => window.flasherApi.eraseFlash(cfg), '正在准备擦除 Flash...', '擦除失败');
+}
+
+// 备份 / 读取 Flash
+async function handleReadFlash() {
+  if (isFlashing || currentMode === 'c51' || currentMode === 'wch') return;
+  const config = buildActionConfig({ requireFile: false });
+  if (!config) return;
+
+  const outFile = await window.flasherApi.selectBackupFile?.();
+  if (!outFile) return;
+
+  config.outFile = outFile;
+  config.length = currentMode === 'avr' ? 32768 : 65536;
+
+  updateProgress(0, '正在备份芯片 Flash...');
+  setFlashingState(true);
+
+  try {
+    persistCurrentModeState();
+    await window.flasherApi.readChipFlash(config);
+  } catch (err) {
+    statusDot.className = 'status-dot error';
+    statusMessage.textContent = '备份失败';
+  } finally {
+    setFlashingState(false);
+  }
+}
+
+// ---------- 双标签终端 & 轻量串口监视器 ----------
+const MAX_MONITOR_LINES = 2000;
+const LINE_ENDING_MAP = {
+  crlf: '\r\n',
+  lf: '\n',
+  cr: '\r',
+  none: '',
+};
+
+function switchTerminalTab(tab) {
+  const showMonitor = tab === 'monitor';
+  if (tabConsoleBtn) tabConsoleBtn.classList.toggle('active', !showMonitor);
+  if (tabMonitorBtn) tabMonitorBtn.classList.toggle('active', showMonitor);
+  if (logTerminal) logTerminal.classList.toggle('hidden', showMonitor);
+  if (serialMonitorPane) serialMonitorPane.classList.toggle('hidden', !showMonitor);
+}
+
+function setMonitorUiState({ running, port = '', baud = '' } = {}) {
+  isMonitorRunning = Boolean(running);
+  if (monitorToggleBtn) {
+    monitorToggleBtn.textContent = isMonitorRunning ? '⏹ 断开串口' : '🔌 连接串口';
+    monitorToggleBtn.classList.toggle('connected', isMonitorRunning);
+  }
+  if (monitorBaudSelect) monitorBaudSelect.disabled = isMonitorRunning;
+  if (monitorSendBtn) monitorSendBtn.disabled = !isMonitorRunning;
+  if (monitorStatusBadge) {
+    monitorStatusBadge.textContent = isMonitorRunning
+      ? `已连接 ${port || ''} @ ${baud || ''}`.trim()
+      : '未连接';
+    monitorStatusBadge.classList.toggle('connected', isMonitorRunning);
+  }
+}
+
+function appendMonitorLine(data) {
+  if (!monitorTerminal) return;
+  const lineEl = document.createElement('div');
+  const level = data?.kind === 'error' ? 'error' : (data?.kind === 'warn' ? 'warn' : 'info');
+  lineEl.className = `log-line ${level}`;
+  const text = typeof data === 'string' ? data : (data?.line ?? data?.text ?? '');
+  lineEl.textContent = text;
+  monitorTerminal.appendChild(lineEl);
+
+  while (monitorTerminal.childElementCount > MAX_MONITOR_LINES) {
+    monitorTerminal.removeChild(monitorTerminal.firstElementChild);
+  }
+
+  if (autoScrollCheck?.checked) {
+    monitorTerminal.scrollTop = monitorTerminal.scrollHeight;
+  }
+}
+
+async function handleToggleMonitor() {
+  if (!window.flasherApi?.startSerialMonitor) return;
+  if (isMonitorRunning) {
+    await window.flasherApi.stopSerialMonitor();
+    setMonitorUiState({ running: false });
+    appendMonitorLine({ text: '[串口监视器] 已手动断开连接。', kind: 'info' });
+    return;
+  }
+
+  if (isFlashing) {
+    appendMonitorLine({ text: '[串口监视器] 正在烧录或执行芯片操作，请稍候再连接。', kind: 'warn' });
+    return;
+  }
+
+  const port = portSelect?.value?.trim();
+  if (!port) {
+    alert('请先在上方选择有效的通讯端口 (COM口)！');
+    return;
+  }
+  const baud = parseInt(monitorBaudSelect?.value, 10) || 115200;
+  const res = await window.flasherApi.startSerialMonitor({ port, baud });
+  if (res && res.success === false) {
+    setMonitorUiState({ running: false });
+    appendMonitorLine({ text: `[串口监视器] 连接失败: ${res.error}`, kind: 'error' });
+    return;
+  }
+  setMonitorUiState({ running: true, port: res?.port || port, baud: res?.baud || baud });
+  appendMonitorLine({ text: `[串口监视器] 已连接 ${port} (${baud} bps)`, kind: 'info' });
+}
+
+async function handleSendSerial() {
+  if (!isMonitorRunning || !window.flasherApi?.sendSerialData) return;
+  const text = monitorInput?.value ?? '';
+  const lineEndingKey = monitorLineEnding?.value ?? 'crlf';
+  const lineEnding = Object.prototype.hasOwnProperty.call(LINE_ENDING_MAP, lineEndingKey)
+    ? LINE_ENDING_MAP[lineEndingKey]
+    : '\r\n';
+  const res = await window.flasherApi.sendSerialData(text, { lineEnding });
+  if (res && res.success === false) {
+    appendMonitorLine({ text: `[发送失败] ${res.error}`, kind: 'error' });
+    return;
+  }
+  if (monitorInput) {
+    monitorInput.value = '';
+    monitorInput.focus();
+  }
 }
 
 // 中止烧录
@@ -814,10 +964,26 @@ function init() {
   startFlashBtn.addEventListener('click', handleStartFlash);
   probeInfoBtn?.addEventListener('click', handleProbeInfo);
   eraseFlashBtn?.addEventListener('click', handleEraseFlash);
+  readFlashBtn?.addEventListener('click', handleReadFlash);
   cancelFlashBtn.addEventListener('click', handleCancelFlash);
   clearLogBtn.addEventListener('click', () => {
     logTerminal.innerHTML = '';
     appendLog('日志已清空。', 'info');
+  });
+
+  // 双标签终端与串口监视器控制
+  tabConsoleBtn?.addEventListener('click', () => switchTerminalTab('console'));
+  tabMonitorBtn?.addEventListener('click', () => switchTerminalTab('monitor'));
+  monitorToggleBtn?.addEventListener('click', handleToggleMonitor);
+  monitorClearBtn?.addEventListener('click', () => {
+    if (monitorTerminal) monitorTerminal.innerHTML = '';
+  });
+  monitorSendBtn?.addEventListener('click', handleSendSerial);
+  monitorInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSendSerial();
+    }
   });
 
   document.getElementById('openBatchBtn')?.addEventListener('click', openBatchModal);
@@ -844,6 +1010,32 @@ function init() {
   window.flasherApi.onProgress(({ percent, detail }) => {
     updateProgress(percent, detail);
   });
+
+  window.flasherApi.onSerialData?.((data) => {
+    appendMonitorLine(data);
+  });
+
+  window.flasherApi.onSerialStatus?.((status) => {
+    if (!status?.running) {
+      const wasRunning = isMonitorRunning;
+      setMonitorUiState({ running: false });
+      if (wasRunning) {
+        if (status?.reason === 'released-for-flash') {
+          appendMonitorLine({ text: '[串口监视器] 烧录/设备操作前已自动释放串口', kind: 'warn' });
+        } else if (status?.reason && status.reason !== 'user-stopped') {
+          appendMonitorLine({ text: `[串口监视器] 连接已断开 (${status.reason})`, kind: 'warn' });
+        }
+      }
+    } else {
+      setMonitorUiState({ running: true, port: status.port, baud: status.baud });
+    }
+  });
+
+  window.flasherApi.getSerialMonitorStatus?.().then((status) => {
+    if (status?.running) {
+      setMonitorUiState({ running: true, port: status.port, baud: status.baud });
+    }
+  }).catch(() => {});
 
   // 自定义标题栏控制
   const winMinBtn = document.getElementById('winMinBtn');

@@ -25,6 +25,25 @@ export function buildSwdEraseArgs({ target = 'cortex_m', probeId = '' } = {}) {
   return args;
 }
 
+export function buildSwdReadArgs({
+  target = 'cortex_m',
+  probeId = '',
+  baseAddress = '0x08000000',
+  address,
+  length = 65536,
+  outFile,
+  filePath,
+} = {}) {
+  const addr = address || baseAddress || '0x08000000';
+  const len = Number(length ?? 65536);
+  const out = outFile || filePath || 'flash-backup.bin';
+  const normalizedOut = String(out).replace(/\\/g, '/');
+  const args = ['-m', 'pyocd', 'cmd', '-t', target || 'cortex_m'];
+  if (probeId) args.push('-u', probeId);
+  args.push('-c', `savemem ${addr} ${len} "${normalizedOut}"`);
+  return args;
+}
+
 export class Stm32SwdFlasher extends BaseFlasher {
   constructor() {
     super();
@@ -146,5 +165,31 @@ export class Stm32SwdFlasher extends BaseFlasher {
       successLog: '✓ STM32 (SWD) 整片 Flash 擦除成功',
       errorPrefix: 'pyOCD 擦除失败',
     });
+  }
+
+  async readFlash({
+    target = 'cortex_m',
+    probeId = '',
+    baseAddress = '0x08000000',
+    address,
+    length = 65536,
+    outFile,
+    filePath,
+  } = {}) {
+    const out = outFile || filePath;
+    if (!out) throw new Error('未指定备份输出文件路径 (outFile)！');
+    const len = Number(length ?? 65536);
+    if (!Number.isFinite(len) || len <= 0) throw new Error('读取长度 length 必须大于 0！');
+    const addr = address || baseAddress || '0x08000000';
+    return this.runCommand(
+      buildSwdReadArgs({ target, probeId, baseAddress, address: addr, length: len, outFile: out }),
+      {
+        startStatus: '正在通过 SWD 备份目标芯片 Flash...',
+        startLog: `读取 SWD Flash | 目标: ${target} | 地址: ${addr} | 长度: ${len} bytes | 输出: ${out}`,
+        successStatus: 'SWD Flash 备份完成',
+        successLog: `✓ STM32 (SWD) Flash 已备份至 ${out}`,
+        errorPrefix: 'pyOCD 读取失败',
+      }
+    );
   }
 }

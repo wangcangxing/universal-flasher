@@ -117,9 +117,13 @@ def main():
     parser.add_argument("-b", "--baudrate", default="115200")
     parser.add_argument("--no-verify", action="store_true")
     parser.add_argument("--no-reset", action="store_true")
+    parser.add_argument("--sectors", type=int, default=64, help="Number of 1KB sectors to erase (default 64)")
     parser.add_argument("command", nargs="?", choices=["flash", "info", "erase"], default="flash")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
+
+    if args.sectors <= 0:
+        parser.error("--sectors must be > 0")
 
     baud_map = {"Baud115200": 115200, "Baud1m": 1000000, "Baud2m": 2000000}
     baud = baud_map.get(args.baudrate, int(args.baudrate) if str(args.baudrate).isdigit() else 115200)
@@ -142,8 +146,8 @@ def main():
         if args.command == "erase":
             seed = b"\x00" * 30
             transport.exchange(CMD_ISP_KEY, seed)
-            sectors = 64
-            print(f"Erasing code flash ({sectors} KB)...", flush=True)
+            sectors = args.sectors
+            print(f"Erasing code flash... ({sectors} KB)", flush=True)
             transport.exchange(CMD_ERASE, sectors.to_bytes(4, "little"))
             if not args.no_reset:
                 print("Resetting target...", flush=True)

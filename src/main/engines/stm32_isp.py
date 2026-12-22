@@ -5,6 +5,7 @@ Licensed under PolyForm Noncommercial License 1.0.0 as part of Universal MCU Fla
 """
 
 import argparse
+import os
 import sys
 import time
 import serial
@@ -166,17 +167,23 @@ def main():
     parser.add_argument("-B", "--boot0-active-low", action="store_true")
     parser.add_argument("-e", "--erase", action="store_true", default=True)
     parser.add_argument("-v", "--verify", action="store_true", default=True)
-    parser.add_argument("--info", action="store_true", help="Probe bootloader version and chip ID only")
+    parser.add_argument("--info", "--info-only", dest="info_only", action="store_true", help="Probe bootloader version and chip ID only")
     parser.add_argument("--erase-only", action="store_true", help="Mass erase flash only")
+    parser.add_argument("--read", help="Read flash memory to output binary file")
+    parser.add_argument("--length", type=lambda s: int(s, 0), default=65536, help="Bytes to read for --read (default 65536)")
     parser.add_argument("file", nargs="?", help="Firmware .hex or .bin")
     args = parser.parse_args()
 
     if not args.port:
         parser.error("--port is required")
-    if not args.info and not args.erase_only and not args.file:
-        parser.error("firmware file is required unless --info or --erase-only is specified")
+    if args.read is not None and not args.read.strip():
+        parser.error("--read output file path must not be empty")
+    if args.length <= 0:
+        parser.error("--length must be > 0")
+    if not args.info_only and not args.erase_only and not args.read and not args.file:
+        parser.error("firmware file is required unless --info-only, --erase-only, or --read is specified")
 
-    if not args.info and not args.erase_only:
+    if not args.info_only and not args.erase_only and not args.read:
         base_addr = int(args.address, 0)
         segments = load_firmware_segments(args.file, base_addr)
         total_bytes = sum(len(data) for _, data in segments)
@@ -192,7 +199,7 @@ def main():
         print(f"Bootloader version: 0x{bl_ver:02X}", flush=True)
         print(f"Chip id: 0x{pid:04X}", flush=True)
 
-        if args.info:
+        if args.info_only:
             cmd_hex = ", ".join(f"0x{c:02X}" for c in cmds)
             print(f"Supported commands: {cmd_hex}", flush=True)
             return
@@ -201,6 +208,25 @@ def main():
             print("Erasing flash memory...", flush=True)
             client.mass_erase(CMD_EXT_ERASE in cmds)
             print("Erase done", flush=True)
+            return
+
+        if args.read:
+            read_addr = int(args.address, 0)
+            total_len = args.length
+            buf = bytearray()
+            offset = 0
+            while offset < total_len:
+                chunk_len = min(256, total_len - offset)
+                buf.extend(client.read_chunk(read_addr + offset, chunk_len))
+                offset += chunk_len
+                pct = int(offset * 100 / total_len)
+                print(f"Reading {pct}%", flush=True)
+            out_dir = os.path.dirname(os.path.abspath(args.read))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            with open(args.read, "wb") as f:
+                f.write(buf)
+            print(f"Read {len(buf)} bytes to {args.read}", flush=True)
             return
 
         if args.erase:

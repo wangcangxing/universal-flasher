@@ -8,6 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..');
 export const ENGINES_DIR = path.join(__dirname, '..', 'engines');
+export const BUNDLED_PYTHON_PATH = path.join(PROJECT_ROOT, 'runtime', 'python', 'python.exe');
 
 // 旧版硬编码路径：仅作为所有自动探测均失败后的最后兜底候选
 const LEGACY_PYTHON_PATH = 'D:\\Python312\\python.exe';
@@ -63,12 +64,13 @@ export function findBinary(envVar, bundledRelPath, fallbackCmd) {
 
 /**
  * 运行时解析一个「装好烧录依赖」的 Python 解释器。
- * 顺序：FLASHER_PYTHON 显式覆盖 -> Windows `py -3` -> PATH 上 python/python3 -> 旧硬编码路径。
- * 每个候选先验证能运行，再验证同时装有 stcgal/pyocd/stm32loader；优先返回第一个全齐的。
- * 若没有任何解释器装齐依赖，退回第一个「能跑」的解释器并明确告警（便于用户 pip install 或设 FLASHER_PYTHON）。
+ * 顺序：FLASHER_PYTHON 显式覆盖 -> 随包便携 Python (runtime/python/python.exe) -> Windows `py -3` -> PATH 上 python/python3 -> 旧硬编码路径。
+ * 每个候选先验证能运行，再验证同时装有 stcgal/pyocd/pyserial/intelhex/esptool；优先返回第一个全齐的。
+ * 若随包便携 Python 存在且可执行，优先锁定返回（缺模块仅告警，不静默越过回退系统 Python）。
+ * @param {{ bundledPaths?: string[] }} [options]
  * @returns {string} 可直接传给 spawn() 的解释器路径或命令名
  */
-export function findPython() {
+export function findPython(options = {}) {
   // 1. 显式覆盖：用户明确指定，优先级最高（缺依赖时仅告警，不擅自否决）
   const override = process.env.FLASHER_PYTHON;
   if (override) {
@@ -81,7 +83,30 @@ export function findPython() {
     console.warn(`[base-flasher] FLASHER_PYTHON 不可用，已忽略: ${override}`);
   }
 
-  // 2. 组装候选列表（按优先级）
+  // 2. 随包便携 Python (runtime/python/python.exe 与打包 EXE 同级 runtime/python/python.exe)
+  const bundledCandidates = Array.from(
+    new Set(
+      Array.isArray(options?.bundledPaths)
+        ? options.bundledPaths
+        : [
+            BUNDLED_PYTHON_PATH,
+            path.join(path.dirname(process.execPath), 'runtime', 'python', 'python.exe'),
+          ]
+    )
+  );
+  for (const bundled of bundledCandidates) {
+    if (!bundled || !fs.existsSync(bundled) || !canRun(bundled)) continue;
+    if (!hasFlashModules(bundled, REQUIRED_MODULES)) {
+      if (hasFlashModules(bundled, CORE_MODULES)) {
+        console.warn(`[base-flasher] 便携 Python (${bundled}) 缺少 esptool，ESP32 烧录前请安装 esptool。`);
+      } else {
+        console.warn(`[base-flasher] 便携 Python (${bundled}) 缺少烧录依赖模块 (${REQUIRED_MODULES})。`);
+      }
+    }
+    return bundled;
+  }
+
+  // 3. 组装系统候选列表（按优先级）
   const candidates = [];
   if (process.platform === 'win32') {
     try {

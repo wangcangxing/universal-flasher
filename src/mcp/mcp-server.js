@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { getSerialPorts, getSwdProbes } from '../main/serial-scanner.js';
-import { MODES_META, createFlasher, previewFlashCommand, previewInfoCommand, previewEraseCommand } from '../main/flasher/flasher-registry.js';
+import { MODES_META, createFlasher, previewFlashCommand, previewInfoCommand, previewEraseCommand, runAuxAction } from '../main/flasher/flasher-registry.js';
 import { runBatchRecipe } from '../main/flasher/batch-flasher.js';
 import { inspectFirmwareFile } from '../main/flasher/firmware-parser.js';
 import { checkEnvironment } from '../main/env-doctor.js';
@@ -113,6 +113,25 @@ const TOOLS = [
     },
   },
   {
+    name: 'chip_action',
+    description: '对目标芯片执行辅助操作：读取芯片信息 (info)、擦除 Flash (erase) 或备份读取 Flash (read)。可设置 dryRun=true 仅预演命令行而不触碰硬件。',
+    inputSchema: {
+      type: 'object',
+      required: ['action', 'mode'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['info', 'erase', 'read'],
+          description: '辅助操作类型：info | erase | read',
+        },
+        ...CONNECTION_PROPERTIES,
+        address: { type: 'string', description: '起始地址（如 0x0 / 0x08000000，可选）' },
+        outFile: { type: 'string', description: '备份读取输出文件路径（action=read 时使用）' },
+        length: { type: 'number', description: '读取字节长度（action=read 时可选，默认 65536 / 32768）' },
+      },
+    },
+  },
+  {
     name: 'run_flash_recipe',
     description: '按配方执行多步批量烧录，并在每步烧录前校验固件 SHA-256 摘要。支持 dryRun=true 预演所有步骤。',
     inputSchema: {
@@ -214,6 +233,28 @@ async function handleToolCall(name, args = {}) {
         : await flasher.flash(config);
     return {
       content: [{ type: 'text', text: JSON.stringify({ ...result, action, logs }, null, 2) }],
+    };
+  }
+
+  if (name === 'chip_action') {
+    const config = {
+      ...args,
+      protocol: args.target,
+      family: args.target,
+      chip: args.target,
+      part: args.target,
+      baseAddress: args.address,
+      outFile: args.outFile || (args.dryRun ? 'flash-backup.bin' : ''),
+    };
+    const logs = [];
+    const result = await runAuxAction(args.action, {
+      ...config,
+      dryRun: Boolean(args.dryRun),
+      onLog: (entry) => logs.push(entry),
+    });
+    const payload = args.dryRun ? result : { ...result, logs };
+    return {
+      content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
     };
   }
 

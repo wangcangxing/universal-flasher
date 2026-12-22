@@ -4,6 +4,7 @@
  * 输出目录: dist/Universal-MCU-Flasher-win32-x64/Universal-MCU-Flasher.exe
  * 并同时附带 flasher-cli.cmd 与 flasher-mcp.cmd（基于 ELECTRON_RUN_AS_NODE=1，零 Node 依赖）。
  */
+import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,6 +40,41 @@ await cp(path.join(ROOT, 'src'), path.join(APP_DIR, 'src'), { recursive: true })
 await cp(path.join(ROOT, 'README.md'), path.join(APP_DIR, 'README.md'));
 await cp(path.join(ROOT, 'LICENSE'), path.join(APP_DIR, 'LICENSE'));
 
+// 3a. 复制应用图标资源 assets/（若存在）
+const srcAssets = path.join(ROOT, 'assets');
+let assetsCopied = false;
+if (fs.existsSync(srcAssets)) {
+  await cp(srcAssets, path.join(APP_DIR, 'assets'), { recursive: true });
+  assetsCopied = true;
+}
+
+// 3b. 自动检测并复制便携 Python runtime/python/（若存在）
+const srcRuntimePython = path.join(ROOT, 'runtime', 'python');
+let bundledPython = false;
+if (fs.existsSync(srcRuntimePython)) {
+  await cp(srcRuntimePython, path.join(APP_DIR, 'runtime', 'python'), { recursive: true });
+  bundledPython = true;
+}
+
+// 3c. 可选：若本地存在 rcedit 与 assets/icon.ico，则内嵌 EXE 图标（不存在则静默跳过）
+const iconIcoPath = path.join(srcAssets, 'icon.ico');
+const rceditCandidates = [
+  path.join(ROOT, 'tools', 'bin', 'rcedit-x64.exe'),
+  path.join(ROOT, 'tools', 'bin', 'rcedit.exe'),
+  path.join(ROOT, 'node_modules', '.bin', 'rcedit.exe'),
+  path.join(ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit-x64.exe'),
+  path.join(ROOT, 'node_modules', 'rcedit', 'bin', 'rcedit.exe'),
+];
+const rceditBin = rceditCandidates.find((p) => fs.existsSync(p)) || null;
+let iconEmbedded = false;
+if (rceditBin && fs.existsSync(iconIcoPath)) {
+  execFileSync(rceditBin, [newExe, '--set-icon', iconIcoPath], {
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  iconEmbedded = true;
+}
+
 const pkg = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
 delete pkg.devDependencies;
 await writeFile(path.join(APP_DIR, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
@@ -67,6 +103,9 @@ console.log(JSON.stringify({
   ok: true,
   outputDir: OUT_DIR,
   exe: newExe,
+  assetsCopied,
+  bundledPython,
+  iconEmbedded,
   cliWrapper: path.join(OUT_DIR, 'flasher-cli.cmd'),
   mcpWrapper: path.join(OUT_DIR, 'flasher-mcp.cmd'),
 }, null, 2));

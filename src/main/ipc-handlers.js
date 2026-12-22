@@ -7,8 +7,12 @@ import { checkEnvironment } from './env-doctor.js';
 import { ConfigStore } from './config-store.js';
 import { runBatchRecipe } from './flasher/batch-flasher.js';
 import { inspectFirmwareFile } from './flasher/firmware-parser.js';
+import { SerialMonitorManager } from './serial-monitor.js';
 
 let activeFlasher = null;
+let isTaskBusy = false;
+const activeMonitor = new SerialMonitorManager();
+const ALLOWED_TASK_ACTIONS = new Set(['flash', 'info', 'erase', 'read']);
 
 export function registerIpcHandlers(mainWindow) {
   const configStore = new ConfigStore(path.join(app.getPath('userData'), 'flasher-config.json'));
@@ -87,43 +91,102 @@ export function registerIpcHandlers(mainWindow) {
     }
   });
 
+  // 3d. Flash 备份保存路径选择
+  ipcMain.handle('select-backup-save-file', async () => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '选择 Flash 备份保存路径',
+      defaultPath: 'flash-backup.bin',
+      filters: [
+        { name: 'Binary 文件 (*.bin)', extensions: ['bin'] },
+        { name: '所有文件 (*.*)', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || !result.filePath) return null;
+    return result.filePath;
+  });
+
   function safeSend(channel, payload) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(channel, payload);
     }
   }
 
+  activeMonitor.removeAllListeners();
+  activeMonitor.on('data', (payload) => {
+    safeSend('serial-monitor-data', payload);
+  });
+  activeMonitor.on('status', (payload) => {
+    safeSend('serial-monitor-status', payload);
+  });
+  activeMonitor.on('error', (err) => {
+    const msg = err?.message || String(err);
+    safeSend('serial-monitor-data', {
+      text: `[串口监视器错误] ${msg}`,
+      line: `[串口监视器错误] ${msg}`,
+      kind: 'error',
+      channels: null,
+      timestamp: Date.now(),
+    });
+  });
+
   mainWindow.on('closed', () => {
     if (activeFlasher) {
       activeFlasher.cancel();
       activeFlasher = null;
     }
+    isTaskBusy = false;
+    if (activeMonitor.isRunning()) {
+      activeMonitor.stop('window-closed').catch(() => {});
+    }
   });
 
-  // 4. 烧录 / 芯片探测 / 擦除共用任务调度
-  async function runFlasherTask(action, config) {
-    if (activeFlasher) {
+  async function releaseMonitorForFlash() {
+    if (activeMonitor.isRunning()) {
+      await activeMonitor.stop('released-for-flash');
+      safeSend('serial-monitor-status', {
+        running: false,
+        port: '',
+        reason: 'released-for-flash',
+      });
+      safeSend('flasher-log', {
+        text: '[串口监视器] 烧录/设备操作前已自动释放串口',
+        level: 'info',
+        timestamp: Date.now(),
+      });
+    }
+  }
+
+  // 4. 烧录 / 芯片探测 / 擦除 / 读取共用任务调度
+  async function runFlasherTask(action, config = {}) {
+    if (!ALLOWED_TASK_ACTIONS.has(action)) {
+      throw new Error(`不支持的设备操作类型: ${action}`);
+    }
+    if (isTaskBusy || activeFlasher) {
       throw new Error('当前已有烧录或设备操作任务正在执行中，请勿重复操作！');
     }
-
-    const { mode, ...params } = config;
-    activeFlasher = createFlasher(mode);
-
-    activeFlasher.on('log', (payload) => {
-      safeSend('flasher-log', payload);
-    });
-
-    activeFlasher.on('status', (statusText) => {
-      safeSend('flasher-status', statusText);
-    });
-
-    activeFlasher.on('progress', (payload) => {
-      safeSend('flasher-progress', payload);
-    });
+    isTaskBusy = true;
 
     try {
+      await releaseMonitorForFlash();
+
+      const { mode, ...params } = config || {};
+      activeFlasher = createFlasher(mode);
+
+      activeFlasher.on('log', (payload) => {
+        safeSend('flasher-log', payload);
+      });
+
+      activeFlasher.on('status', (statusText) => {
+        safeSend('flasher-status', statusText);
+      });
+
+      activeFlasher.on('progress', (payload) => {
+        safeSend('flasher-progress', payload);
+      });
+
       if (action === 'info') return await activeFlasher.probeInfo(params);
       if (action === 'erase') return await activeFlasher.erase(params);
+      if (action === 'read') return await activeFlasher.readFlash(params);
       return await activeFlasher.flash(params);
     } catch (err) {
       safeSend('flasher-log', {
@@ -134,19 +197,24 @@ export function registerIpcHandlers(mainWindow) {
       throw err;
     } finally {
       activeFlasher = null;
+      isTaskBusy = false;
     }
   }
 
   ipcMain.handle('start-flash', async (_event, config) => runFlasherTask('flash', config));
   ipcMain.handle('probe-chip-info', async (_event, config) => runFlasherTask('info', config));
   ipcMain.handle('erase-flash', async (_event, config) => runFlasherTask('erase', config));
+  ipcMain.handle('read-chip-flash', async (_event, config) => runFlasherTask('read', config));
+  ipcMain.handle('run-aux-action', async (_event, { action, config } = {}) => runFlasherTask(action, config));
 
   // 4b. 批量烧录（按 JSON 配方逐条执行，可预演；日志/进度复用同一通道）
   ipcMain.handle('start-batch-flash', async (_event, payload = {}) => {
-    if (activeFlasher) {
+    if (isTaskBusy || activeFlasher) {
       throw new Error('当前已有烧录或设备操作任务正在执行中，请勿重复操作！');
     }
+    isTaskBusy = true;
     try {
+      await releaseMonitorForFlash();
       return await runBatchRecipe(payload.recipe, {
         dryRun: Boolean(payload.dryRun),
         onLog: (entry) => safeSend('flasher-log', {
@@ -162,7 +230,52 @@ export function registerIpcHandlers(mainWindow) {
     } catch (err) {
       safeSend('flasher-log', { text: `批量烧录失败: ${err.message}`, level: 'error', timestamp: Date.now() });
       throw err;
+    } finally {
+      activeFlasher = null;
+      isTaskBusy = false;
     }
+  });
+
+  // 4d. 轻量串口监视器控制
+  ipcMain.handle('serial-monitor-start', async (_event, config = {}) => {
+    if (isTaskBusy || activeFlasher) {
+      return {
+        success: false,
+        error: '正在烧录或执行芯片操作，请稍候再连接串口监视器',
+      };
+    }
+    try {
+      const status = await activeMonitor.start(config);
+      return { success: true, ...status };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('serial-monitor-stop', async () => {
+    try {
+      const status = await activeMonitor.stop('user-stopped');
+      return { success: true, ...status };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('serial-monitor-send', async (_event, payload = {}) => {
+    try {
+      const text = typeof payload === 'string' ? payload : (payload?.text ?? '');
+      const lineEnding = typeof payload === 'object' && payload !== null && 'lineEnding' in payload
+        ? payload.lineEnding
+        : '\r\n';
+      activeMonitor.send(text, { lineEnding });
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('serial-monitor-status', () => {
+    return activeMonitor.getStatus();
   });
 
   // 4c. 固件文件解析（Intel HEX / BIN 地址范围 + SHA-256）
